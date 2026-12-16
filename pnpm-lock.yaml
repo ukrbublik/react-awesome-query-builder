@@ -267,8 +267,8 @@ importers:
         specifier: ^2.1.2
         version: 2.1.2
       i18next:
-        specifier: ^23.11.5
-        version: 23.11.5
+        specifier: 26.3.4
+        version: 26.3.4(typescript@5.4.5)
       immutable:
         specifier: ^4.3.6
         version: 4.3.6
@@ -5846,8 +5846,13 @@ packages:
   hyphenate-style-name@1.0.4:
     resolution: {integrity: sha512-ygGZLjmXfPHj+ZWh6LwbC37l43MhfztxetbFCoYTM2VjkIUpeHgSNn7QIyVFj7YQ1Wl9Cbw5sholVJPzWvC2MQ==}
 
-  i18next@23.11.5:
-    resolution: {integrity: sha512-41pvpVbW9rhZPk5xjCX2TPJi2861LEig/YRhUkY+1FQ2IQPS0bKUDYnEqY8XPPbB48h1uIwLnP9iiEfuSl20CA==}
+  i18next@26.3.4:
+    resolution: {integrity: sha512-pa7m0d7pBDqGHZxljT+WPFeyFgQ7P7SciPPo1tTqYuO0z4sqADYhwnBESmmGp/wEof1inwdls/k8ZgTg8rxFHA==}
+    peerDependencies:
+      typescript: ^5 || ^6
+    peerDependenciesMeta:
+      typescript:
+        optional: true
 
   iconv-lite@0.4.24:
     resolution: {integrity: sha512-v3MXnZAcvnywkTUEZomIActle7RXXeedOR31wwl7VlyoXO4Qi9arvSenNQWne1TcRwhCL1HwLI21bEqdpj8/rA==}
@@ -15240,9 +15245,9 @@ snapshots:
 
   hyphenate-style-name@1.0.4: {}
 
-  i18next@23.11.5:
-    dependencies:
-      '@babel/runtime': 7.27.0
+  i18next@26.3.4(typescript@5.4.5):
+    optionalDependencies:
+      typescript: 5.4.5
 
   iconv-lite@0.4.24:
     dependencies:
