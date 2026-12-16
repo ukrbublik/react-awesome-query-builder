@@ -1,4 +1,4 @@
-import moment from "moment";
+import { TimePicker } from "@mui/x-date-pickers/TimePicker";
 import { expect } from "chai";
 import { ReactWrapper } from "enzyme";
 import * as configs from "../support/configs";
@@ -170,8 +170,12 @@ describe("mui widgets interactions", () => {
           throw new Error("Pointer media feature is neither coarse nor fine");
         }
         this.skip();
-      } else if (clockBtn.length) {
+      } else if ("renderInput" in qb.find(TimePicker).props()) {
+        // v5 also has an open button, but uses an analog clock. Edit the masked input.
+        timeInput.simulate("change", { target: { value: "10:30" } });
+      } else {
         // v6+ desktop mode
+        expect(clockBtn.length, "clock button").to.be.greaterThan(0);
         clockBtn.last().simulate("click");
         const dclockPicker = document.querySelector<HTMLElement>(".MuiMultiSectionDigitalClock-root");
         expect(dclockPicker, "dclockPicker").to.exist;
@@ -208,12 +212,6 @@ describe("mui widgets interactions", () => {
 
         // for v6 onChange is fired 2 times: on hour change and on time change
         changeIndex = 1;
-      } else {
-        // v5 desktop mode
-        qb
-          .find(".rule--widget--TIME .MuiInput-input")
-          .at(1)
-          .simulate("change", { target: { value: "10:30" } });
       }
       
       expect_jlogic([null,
