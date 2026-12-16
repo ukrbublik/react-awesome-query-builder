@@ -53,6 +53,9 @@ describe("mui core widgets", () => {
         expectOpened,
       } = getAutocompleteUtils("mui", 5);
       createCtx({qb, selectType: "field"});
+      const field = qb.find(".rule--field .MuiAutocomplete-root .MuiTextField-root").hostNodes();
+      expect(field).to.have.length(1);
+      expect(field.hasClass("MuiFormControl-fullWidth")).to.equal(true);
       expectInput("firstName");
       await openSelect();
       expectOptions("login;firstName", {withValues: false});
@@ -110,22 +113,13 @@ describe("mui widgets interactions", () => {
 
       // click on 3rd week, 2nd day of week (should be sunday, 10 day for default US locale)
       let dayBtn;
-      // v9 (`PickersDay` was renamed to `PickerDay`)
+      // v9 renamed PickersDay to PickerDay.
       dayBtn = document.querySelector<HTMLElement>(
-        ".MuiDateCalendar-root" 
+        ".MuiDateCalendar-root"
         + " .MuiDayCalendar-monthContainer"
-        + " .MuiDayCalendar-weekContainer:nth-child(3)" 
-        + " > .MuiPickerDay-root:nth-child(2)" 
+        + " .MuiDayCalendar-weekContainer:nth-child(3)"
+        + " > :is(.MuiPickerDay-root, .MuiPickersDay-root):nth-child(2)"
       );
-      // v6-8
-      if (!dayBtn) {
-        dayBtn = document.querySelector<HTMLElement>(
-          ".MuiDateCalendar-root" 
-          + " .MuiDayCalendar-monthContainer"
-          + " .MuiDayCalendar-weekContainer:nth-child(3)" 
-          + " > .MuiPickersDay-root:nth-child(2)" 
-        );
-      }
       // v5
       if (!dayBtn) {
         dayBtn = document.querySelector<HTMLElement>(

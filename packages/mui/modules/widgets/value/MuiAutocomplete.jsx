@@ -11,7 +11,7 @@ import ListItemText from "@mui/material/ListItemText";
 import Tooltip from "@mui/material/Tooltip";
 import { Hooks } from "@react-awesome-query-builder/ui";
 import { useTheme } from "@mui/material/styles";
-import { muiVersion } from "../../utils/versions";
+import { supportsRenderValue } from "../../utils/versions";
 const { useListValuesAutocomplete } = Hooks;
 const emptyArray = [];
 
@@ -103,8 +103,9 @@ export default (props) => {
     const selectedTitle = selectedListValue?.title ?? value?.toString() ?? "";
     const shouldHide = multiple && !open;
     const renderValue = shouldRenderSelected ? selectedTitle : (shouldHide ? "" : inputValue ?? value?.toString() ?? "");
-    // since v9 `params` contains `slotProps` (`input`, `htmlInput`) instead of `InputProps`, `inputProps`
-    const useSlotProps = !!params.slotProps;
+
+    // Preserve the refs, handlers and adornments supplied by either Autocomplete API.
+    const useSlotProps = params.slotProps != null;
     const paramsInputProps = (useSlotProps ? params.slotProps.input : params.InputProps) ?? {};
     const paramsHtmlInputProps = (useSlotProps ? params.slotProps.htmlInput : params.inputProps) ?? {};
     const htmlInputProps = {
@@ -117,18 +118,17 @@ export default (props) => {
       readOnly: readonly,
       endAdornment: (
         <React.Fragment>
-          {isLoading ? <CircularProgress color="inherit" size={20}  /> : null}
+          {isLoading ? <CircularProgress color="inherit" size={20} /> : null}
           {paramsInputProps.endAdornment}
         </React.Fragment>
       ),
     };
     return (
-      <TextField 
+      <TextField
         variant="standard"
         {...params}
-        // since v9 `params.fullWidth` reflects `fullWidth` of Autocomplete (was always true before),
-        // but input should always fill Autocomplete (its width is controlled by `style`)
-        fullWidth={true}
+        // In v9 params.fullWidth can be false. Fill the width set on Autocomplete.
+        fullWidth
         {...(useSlotProps ? {
           slotProps: {
             ...params.slotProps,
@@ -209,10 +209,10 @@ export default (props) => {
       {...itemProps}
     />;
   });
-  // `renderTags` is deprecated since v7 and removed in v9 in favor of `renderValue`
+  // `renderTags` is deprecated since v7.1 and removed in v9 in favor of `renderValue`
   // (note: `renderValue` is also applied for single value, so use it only for multiple)
   const renderTagsProps = multiple ? (
-    muiVersion >= 7 ? { renderValue: renderTags } : { renderTags }
+    supportsRenderValue ? { renderValue: renderTags } : { renderTags }
   ) : {};
 
   const isOptionEqualToValue = (option, value) => {
