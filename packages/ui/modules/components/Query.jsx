@@ -1,11 +1,10 @@
 import React, { Component } from "react";
-import merge from "lodash/merge";
 import {connect} from "react-redux";
 import context from "../stores/context";
 import PropTypes from "prop-types";
 import * as actions from "../actions";
 import {immutableEqual} from "../utils/stuff";
-import {useOnPropsChanged, liteShouldComponentUpdate, bindActionCreators} from "../utils/reactUtils";
+import {bindActionCreators} from "../utils/reactUtils";
 
 
 class Query extends Component {
@@ -24,62 +23,64 @@ class Query extends Component {
 
   constructor(props) {
     super(props);
-    useOnPropsChanged(this);
-
-    this._updateActions(props);
-
     // For preventive validation (tree and config consistency)
-    // When config has changed from QueryContainer, 
-    //  but new dispatched validated tree value is not in redux store yet (tree prop is old)
-    this.validatedTree = props.getMemoizedTree(props.config, props.tree, undefined, props.sanitizeTree);
-    this.oldValidatedTree = this.validatedTree;
+    const validatedTree = props.getMemoizedTree(props.config, props.tree, undefined, props.sanitizeTree);
+    const actions = Query.createActions(props);
+    this.state = {
+      config: props.config,
+      tree: props.tree,
+      dispatch: props.dispatch,
+      validatedTree,
+      actions,
+    };
 
     const basicConfig = props.getBasicConfig(props.config);
-    props.onInit && props.onInit(this.validatedTree, basicConfig, undefined, this.actions);
+    props.onInit && props.onInit(validatedTree, basicConfig, undefined, actions);
   }
 
-  _updateActions (props) {
+  static createActions(props) {
     const {config, dispatch} = props;
-    this.actions = bindActionCreators({...actions.tree, ...actions.group, ...actions.rule}, config, dispatch);
+    return bindActionCreators({...actions.tree, ...actions.group, ...actions.rule}, config, dispatch);
   }
 
-  shouldComponentUpdate = liteShouldComponentUpdate(this, {
-    tree: (nextValue) => {
-      if (nextValue === this.oldValidatedTree && this.oldValidatedTree === this.validatedTree) {
-        // Got value dispatched from QueryContainer
-        // Ignore, because we've just rendered it
-        return false;
-      }
-      return true;
-    }
-  });
-
-  onPropsChanged(nextProps) {
-    const {onChange} = nextProps;
-    const oldConfig = this.props.config;
-    const newTree = nextProps.tree;
-    const oldTree = this.props.tree;
-    const newConfig = nextProps.config;
-
-    this.oldValidatedTree = this.validatedTree;
-    this.validatedTree = newTree;
-    if (oldConfig !== newConfig) {
-      this._updateActions(nextProps);
-      this.validatedTree = nextProps.getMemoizedTree(newConfig, newTree, oldConfig);
+  static getDerivedStateFromProps(props, state) {
+    const configChanged = props.config !== state.config;
+    const treeChanged = props.tree !== state.tree;
+    const dispatchChanged = props.dispatch !== state.dispatch;
+    if (!configChanged && !treeChanged && !dispatchChanged) {
+      return null;
     }
 
-    const validatedTreeChanged = !immutableEqual(this.validatedTree, this.oldValidatedTree);
-    if (validatedTreeChanged) {
-      const newBasicConfig = nextProps.getBasicConfig(newConfig);
-      onChange && onChange(this.validatedTree, newBasicConfig, nextProps.__lastAction, this.actions);
+    // When config changes, the validated tree dispatched by QueryContainer
+    // may not have reached the connected Query yet.
+    const validatedTree = configChanged
+      ? props.getMemoizedTree(props.config, props.tree, state.config)
+      : treeChanged ? props.tree : state.validatedTree;
+
+    return {
+      config: props.config,
+      tree: props.tree,
+      dispatch: props.dispatch,
+      validatedTree,
+      actions: configChanged || dispatchChanged ? Query.createActions(props) : state.actions,
+    };
+  }
+
+  componentDidUpdate(prevProps, prevState) {
+    const {validatedTree, actions} = this.state;
+    const {onChange, config, getBasicConfig, __lastAction} = this.props;
+    // Only notify after React commits the tree, not during render/SCU.
+    if (!immutableEqual(validatedTree, prevState.validatedTree)) {
+      onChange && onChange(validatedTree, getBasicConfig(config), __lastAction, actions);
     }
   }
 
   render() {
     const {config, renderBuilder, dispatch} = this.props;
+    const {validatedTree, actions} = this.state;
     const builderProps = {
-      tree: this.validatedTree,
-      actions: this.actions,
+      tree: validatedTree,
+      actions,
       config: config,
       dispatch: dispatch,
     };
