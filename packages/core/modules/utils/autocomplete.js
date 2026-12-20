@@ -31,7 +31,7 @@ export const simulateAsyncFetch = (all, cPageSize = 0, delay = 1000) => async (s
   const pageSize = meta?.pageSize != undefined ? meta.pageSize : cPageSize;
   const filtered = listValuesToArray(all)
     .filter(({title, value}) => search == null ? true : (
-      title.toUpperCase().indexOf(search.toUpperCase()) != -1
+      `${title}`.toUpperCase().indexOf(search.toUpperCase()) != -1
       || `${value}`.toUpperCase().indexOf(search.toUpperCase()) != -1
     ));
   const pages = pageSize ? Math.ceil(filtered.length / pageSize) : 0;
