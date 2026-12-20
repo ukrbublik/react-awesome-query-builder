@@ -1,4 +1,4 @@
-import { Utils } from "@react-awesome-query-builder/ui";
+import { Utils, ListItems } from "@react-awesome-query-builder/ui";
 import { expect } from "chai";
 // warning: don't put `export_checks` inside `it`
 import deepEqualInAnyOrder from "deep-equal-in-any-order";
@@ -300,5 +300,20 @@ describe("OtherUtils", () => {
       expect(aft).to.eql({x: [4, 6, 2]});
     });
 
+  });
+
+  describe("simulateAsyncFetch()", () => {
+    it("can search in list values with numeric titles", async () => {
+      const listValues = [
+        { value: 10, title: 10 },
+        { value: 25, title: 25 },
+        { value: 3, title: "Three" },
+      ] as unknown as ListItems;
+      const fetch = Utils.Autocomplete.simulateAsyncFetch(listValues, 0, 0);
+      const byNumber = await fetch("2", 0);
+      expect(byNumber.values).to.eql([{ value: 25, title: 25 }]);
+      const byText = await fetch("thr", 0);
+      expect(byText.values).to.eql([{ value: 3, title: "Three" }]);
+    });
   });
 });
