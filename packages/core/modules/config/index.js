@@ -231,6 +231,7 @@ const operators = {
     spelOp: "${0}.startsWith(${1})",
     mongoFormatOp: function(...args) { return this.utils.mongoFormatOp1("$regex", v => (typeof v == "string" ? "^" + this.utils.escapeRegExp(v) : undefined), false, ...args); },
     jsonLogic: undefined, // not supported
+    elasticSearchQueryType: "prefix",
     valueSources: ["value"],
   },
   ends_with: {
@@ -240,6 +241,7 @@ const operators = {
     spelOp: "${0}.endsWith(${1})",
     mongoFormatOp: function(...args) { return this.utils.mongoFormatOp1("$regex", v => (typeof v == "string" ? this.utils.escapeRegExp(v) + "$" : undefined), false, ...args); },
     jsonLogic: undefined, // not supported
+    elasticSearchQueryType: "wildcard",
     valueSources: ["value"],
   },
   between: {

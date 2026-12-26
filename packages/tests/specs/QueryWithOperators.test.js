@@ -505,6 +505,57 @@ describe("query with ops", () => {
     });
   });
 
+  describe("starts_with and ends_with in ElasticSearch", () => {
+    export_checks([configs.with_all_types], "str.startsWith('abc') && str.endsWith('xyz')", "SpEL", {
+      "spel": "(str.startsWith('abc') && str.endsWith('xyz'))",
+      "elasticSearch": {
+        "bool": {
+          "must": [
+            {
+              "prefix": {
+                "str": {
+                  "value": "abc"
+                }
+              }
+            },
+            {
+              "wildcard": {
+                "str": {
+                  "value": "*xyz"
+                }
+              }
+            }
+          ]
+        }
+      }
+    });
+  });
+
+  describe("ends_with escapes wildcard chars in ElasticSearch", () => {
+    export_checks([configs.with_all_types], "str.startsWith('50*') && str.endsWith('5*?')", "SpEL", {
+      "elasticSearch": {
+        "bool": {
+          "must": [
+            {
+              "prefix": {
+                "str": {
+                  "value": "50*"
+                }
+              }
+            },
+            {
+              "wildcard": {
+                "str": {
+                  "value": "*5\\*\\?"
+                }
+              }
+            }
+          ]
+        }
+      }
+    });
+  });
+
   describe("multiselect_contains import works", () => {
     export_checks([configs.with_all_types], "T(CollectionUtils).containsAny(multicolor, {'yellow'})", "SpEL", {
       spel: "T(CollectionUtils).containsAny(multicolor, {'yellow'})",
