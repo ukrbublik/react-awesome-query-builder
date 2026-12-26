@@ -90,10 +90,17 @@ function buildEsRangeParameters(value, operator) {
  * Builds the DSL parameters for a Wildcard query
  *
  * @param {string} value - The match value
- * @returns {{value: string}} - The value = value parameter surrounded with * on each end
+ * @param {string} operator - query builder operator type
+ * @returns {{value: string}} - The value = value parameter surrounded with * on each end, or only prefixed with * for "ends_with"
  * @private
  */
-function buildEsWildcardParameters(value) {
+function buildEsWildcardParameters(value, operator) {
+  if (operator === "ends_with") {
+    // escape wildcard chars to match them literally
+    return {
+      value: typeof value === "string" ? "*" + value.replace(/[\\*?]/g, "\\$&") : value
+    };
+  }
   return {
     value: "*" + value + "*"
   };
@@ -201,7 +208,10 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
     return { [fieldName]: buildEsRangeParameters(value, operator) };
 
   case "wildcard":
-    return { [fieldName]: buildEsWildcardParameters(value[0]) };
+    return { [fieldName]: buildEsWildcardParameters(value[0], operator) };
+
+  case "prefix":
+    return { [fieldName]: { value: value[0] } };
 
   case "regexp":
     return { [fieldName]: buildRegexpParameters(value[0]) };
