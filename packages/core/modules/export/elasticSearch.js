@@ -123,7 +123,8 @@ function determineOccurrence(combinator, not) {
     // -- AND
 
   case "OR":
-    return not ? "should_not" : "should";
+    // tip: "should_not" doesn't exist in ES. NOT (a OR b) == NOT a AND NOT b
+    return not ? "must_not" : "should";
     // -- OR
 
   case "NOT":
@@ -234,6 +235,10 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
 function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
   if (!fieldName || !operator || value == undefined)
     return undefined; // rule is not fully entered
+  const listValues = Array.isArray(value[0]) ? value[0] : undefined;
+  if (listValues?.length === 0)
+    return undefined;
+
   let op = operator;
   let opConfig = config.operators[op];
   if (!opConfig)
@@ -249,7 +254,6 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
     ({ elasticSearchQueryType } = opConfig);
   }
   
-  // handle if value 0 has multiple values like a select in a array
   const widget = getWidgetForFieldOp(config, fieldName, op, valueSrc);
   const widgetConfig = config.widgets[widget];
   if (!widgetConfig)
@@ -270,28 +274,24 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
     return undefined;
   }
 
-  /** If a widget has a rule on how to format that data then use that otherwise use default way of determineing search parameters
-   * */
-  let parameters;
-  if (typeof elasticSearchFormatValue === "function") {
-    parameters = elasticSearchFormatValue(queryType, value, op, fieldName, config);
-  } else {
-    parameters = buildParameters(queryType, value, op, fieldName, config, syntax);
+  const buildClause = (clauseValue) => {
+    const parameters = typeof elasticSearchFormatValue === "function"
+      ? elasticSearchFormatValue(queryType, clauseValue, op, fieldName, config)
+      : buildParameters(queryType, clauseValue, op, fieldName, config, syntax);
+    return { [queryType]: {...parameters} };
+  };
+  const negate = (clause) => ({ bool: { must_not: clause } });
+
+  if (listValues) {
+    const clauses = listValues.map(val => buildClause([val]));
+    if (!not)
+      return clauses;
+    // Exclude every selected value together so the group can negate the whole rule.
+    return clauses.length === 1 ? [negate(clauses[0])] : negate(clauses);
   }
 
-  if (not) {
-    return {
-      bool: {
-        must_not: {
-          [queryType]: {...parameters}
-        }
-      }
-    };
-  } else {
-    return {
-      [queryType]: {...parameters}
-    };
-  }
+  const clause = buildClause(value);
+  return not ? negate(clause) : clause;
 }
 
 /**
@@ -312,6 +312,19 @@ function buildEsGroup(children, conjunction, not, recursiveFxn, config, syntax) 
   const result = childrenArray.map((c) => recursiveFxn(c, config, syntax)).filter(v => v !== undefined);
   if (!result.length)
     return undefined;
+  if (not && conjunction === "AND" && result.length > 1) {
+    // NOT (a AND b) == NOT a OR NOT b
+    // tip: "must_not" with several clauses means NOT (a OR b)
+    return {
+      bool: {
+        should: result.map(r => ({
+          bool: {
+            must_not: [r].flat(Infinity)
+          }
+        }))
+      }
+    };
+  }
   const resultFlat = result.flat(Infinity);
   return {
     bool: {
@@ -344,14 +357,7 @@ export function elasticSearchFormat(tree, config, syntax = ES_6_SYNTAX) {
       return;
     }
 
-    if (value && Array.isArray(value[0])) {
-      //TODO : Handle case where the value has multiple values such as in the case of a list
-      return value[0].map((val) =>
-        buildEsRule(field, [val], operator, extendedConfig, valueSrc, syntax)
-      );
-    } else {
-      return buildEsRule(field, value, operator, extendedConfig, valueSrc, syntax);
-    }
+    return buildEsRule(field, value, operator, extendedConfig, valueSrc, syntax);
   }
 
   if (type === "group" || type === "rule_group") {

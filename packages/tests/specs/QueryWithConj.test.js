@@ -116,7 +116,7 @@ describe("query with conjunction", () => {
         },
         "elasticSearch": {
           "bool": {
-            "should_not": [
+            "must_not": [
               {
                 "range": {
                   "num": {
@@ -198,6 +198,111 @@ describe("query with conjunction", () => {
     describe("reverseOperatorsForNot == false", () => {
       export_checks(configs.with_number_and_string, inits.spel_with_not, "SpEL", {
         spel: "!(num == 2)"
+      });
+    });
+  });
+
+  describe("should handle NOT in ElasticSearch", () => {
+    const num2 = { "term": { "num": 2 } };
+    const login = { "term": { "login": "ukrbublik" } };
+    const yellow = { "term": { "color": "yellow" } };
+    const green = { "term": { "color": "green" } };
+    const notIn = { "bool": { "must_not": [ yellow, green ] } };
+
+    const selectGroup = (conjunction, operator, values) => ({
+      type: "group",
+      properties: { conjunction, not: true },
+      children1: [
+        {
+          type: "rule",
+          properties: { field: "color", operator, value: [ values ], valueSrc: [ "value" ], valueType: [ "multiselect" ] },
+        },
+        {
+          type: "rule",
+          properties: { field: "num", operator: "equal", value: [ 2 ], valueSrc: [ "value" ], valueType: [ "number" ] },
+        },
+      ],
+    });
+
+    describe("NOT AND with 2 rules", () => {
+      export_checks(configs.with_number_and_string, "!(num == 2 && login == 'ukrbublik')", "SpEL", {
+        spel: "!(num == 2 && login == 'ukrbublik')",
+        elasticSearch: {
+          "bool": {
+            "should": [
+              { "bool": { "must_not": [ num2 ] } },
+              { "bool": { "must_not": [ login ] } },
+            ]
+          }
+        },
+      });
+    });
+
+    describe("NOT with 1 rule", () => {
+      export_checks(configs.with_number_and_string, "!(num == 2)", "SpEL", {
+        elasticSearch: {
+          "bool": {
+            "must_not": [ num2 ]
+          }
+        },
+      });
+    });
+
+    describe("NOT AND inside NOT OR", () => {
+      export_checks(configs.with_number_and_string, "!(login == 'ukrbublik' || !(num == 2 && login == 'ukrbublik'))", "SpEL", {
+        elasticSearch: {
+          "bool": {
+            "must_not": [
+              login,
+              {
+                "bool": {
+                  "should": [
+                    { "bool": { "must_not": [ num2 ] } },
+                    { "bool": { "must_not": [ login ] } },
+                  ]
+                }
+              }
+            ]
+          }
+        },
+      });
+    });
+
+    describe("NOT AND with a rule that has multiple values", () => {
+      export_checks(configs.with_all_types, "!({'yellow', 'green'}.contains(color) && num == 2)", "SpEL", {
+        elasticSearch: {
+          "bool": {
+            "should": [
+              { "bool": { "must_not": [ yellow, green ] } },
+              { "bool": { "must_not": [ num2 ] } },
+            ]
+          }
+        },
+      });
+    });
+
+    describe("NOT AND with an empty selection", () => {
+      export_checks(configs.with_all_types, selectGroup("AND", "select_any_in", []), "default", {
+        elasticSearch: { "bool": { "must_not": [ num2 ] } },
+      });
+    });
+
+    describe("NOT AND with a multi-value Not in rule", () => {
+      export_checks(configs.with_all_types, selectGroup("AND", "select_not_any_in", ["yellow", "green"]), "default", {
+        elasticSearch: {
+          "bool": {
+            "should": [
+              { "bool": { "must_not": [ notIn ] } },
+              { "bool": { "must_not": [ num2 ] } },
+            ]
+          }
+        },
+      });
+    });
+
+    describe("NOT OR with a multi-value Not in rule", () => {
+      export_checks(configs.with_all_types, selectGroup("OR", "select_not_any_in", ["yellow", "green"]), "default", {
+        elasticSearch: { "bool": { "must_not": [ notIn, num2 ] } },
       });
     });
   });
