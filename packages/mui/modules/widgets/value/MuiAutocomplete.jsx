@@ -28,7 +28,7 @@ export default (props) => {
   const stringifyOption = useCallback((option) => {
     const keysForFilter = config.settings.listKeysForSearch;
     const valueForFilter = keysForFilter
-      .map(k => (typeof option[k] == "string" ? option[k] : ""))
+      .map(k => (["string", "number"].includes(typeof option[k]) ? `${option[k]}` : ""))
       .join("\0");
     return valueForFilter;
   }, [config]);
