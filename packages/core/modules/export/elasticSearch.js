@@ -200,6 +200,10 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
         value: value[0]
       }} : { [fieldName]: value[0] };
 
+  case "terms":
+    // tip: unlike "term", syntax is same for ES 6 and 7
+    return { [fieldName]: value };
+
   //todo: not used
   // need to add geo type into RAQB or remove this code
   case "geo_bounding_box":
@@ -221,6 +225,14 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
     return undefined;
   }
 }
+
+// How to join clauses of selected values for built-in operators, regardless of `elasticSearchQueryType`
+const listOperatorOccurrences = {
+  select_any_in: "should",
+  multiselect_contains: "should",
+  multiselect_equals: "must",
+};
+
 /**
  * Handles the building of the group portion of the DSL
  *
@@ -274,6 +286,14 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
     return undefined;
   }
 
+  const listOccurrence = listOperatorOccurrences[op];
+  // Custom formatter should be called for each value with configured query type, so can't use one "terms" query
+  const useTerms = listValues && typeof elasticSearchFormatValue !== "function"
+    && (queryType === "terms" || queryType === "term" && listOccurrence === "should");
+  if (useTerms) {
+    queryType = "terms";
+  }
+
   const buildClause = (clauseValue) => {
     const parameters = typeof elasticSearchFormatValue === "function"
       ? elasticSearchFormatValue(queryType, clauseValue, op, fieldName, config)
@@ -282,15 +302,20 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
   };
   const negate = (clause) => ({ bool: { must_not: clause } });
 
-  if (listValues) {
+  let clause;
+  if (listValues && !useTerms) {
     const clauses = listValues.map(val => buildClause([val]));
-    if (!not)
-      return clauses;
-    // Exclude every selected value together so the group can negate the whole rule.
-    return clauses.length === 1 ? [negate(clauses[0])] : negate(clauses);
+    if (clauses.length === 1) {
+      clause = clauses[0];
+    } else if (listOccurrence) {
+      clause = { bool: { [listOccurrence]: clauses } };
+    } else {
+      // Meaning of custom operator is unknown, so its clauses are joined by conjunction of the group
+      clause = clauses;
+    }
+  } else {
+    clause = buildClause(listValues ?? value);
   }
-
-  const clause = buildClause(value);
   return not ? negate(clause) : clause;
 }
 
