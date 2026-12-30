@@ -1,6 +1,7 @@
 # Changelog
 - 6.7.1
   - Fixed export of groups with NOT to ElasticSearch: `NOT (a OR b)` used unsupported `should_not`, `NOT (a AND b)` was exported as `NOT (a OR b)` (issues #830, #723)
+  - Fixed search in select, multiselect and tree select widgets of AntDesign, MUI, Material-UI and Fluent UI for list values with numeric titles (issue #1249)
 - 6.7.0
   - Updated `i18next` to 26.3.4 to address GHSA-6jcc-5g8w-32mx (issue #1332). Consumers of `Utils.i18n` should note that i18next v26 requires TypeScript 5+ for type support and removes legacy translation formats and options (see the [i18next migration guide](https://www.i18next.com/misc/migration-guide)).
   - Added `price` widget based on `react-number-format` (PR #1206) (issue #1025)

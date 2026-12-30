@@ -29,7 +29,7 @@ const SearchableDropdown = (props) => {
   const dropdownOptions = useMemo(() => ([
     { key: "FilterHeader", text: "-", itemType: DropdownMenuItemType.Header },
     { key: "divider_filterHeader", text: "-", itemType: DropdownMenuItemType.Divider },
-    ...options.map(option => !option.disabled && option.text.toLowerCase().indexOf(searchText.toLowerCase()) > -1
+    ...options.map(option => !option.disabled && `${option.text}`.toLowerCase().indexOf(searchText.toLowerCase()) > -1
       ? option : { ...option, hidden: true }
     ),
   ]), [options, searchText]);

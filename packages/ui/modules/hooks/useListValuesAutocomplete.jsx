@@ -427,7 +427,9 @@ const useListValuesAutocomplete = ({
       // weird
       return valueOrOption.toString();
     }
-    return option.title || option.label || option.value.toString(); // fallback to value
+    const label = option.title || option.label || option.value; // fallback to value
+    // title can be number, but MUI requires label to be string
+    return typeof label === "number" ? label.toString() : label;
   };
 
   const fixedOptions = uif === "mui" && !dontFixOptionsOrder ? fixListValuesGroupOrder(options) : options;

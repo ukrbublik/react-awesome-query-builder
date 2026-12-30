@@ -52,7 +52,7 @@ export default class MultiSelectWidget extends Component {
   };
 
   filterOption = (input, option) => {
-    const dataForFilter = option.children || option.value;
+    const dataForFilter = `${option.children || option.value}`; // can be number
     return dataForFilter.toLowerCase().indexOf(input.toLowerCase()) >= 0;
   };
 
