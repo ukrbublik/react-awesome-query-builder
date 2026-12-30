@@ -209,6 +209,9 @@ const formatValue = (meta, config, currentValue, valueSrc, valueType, fieldWidge
     ret = formatFunc(meta, config, currentValue);
   } else if (currentValue == undefined) {
     ret = undefined;
+  } else if ([].concat(currentValue).some(v => !SqlString.canEscapeStr(v, config.settings.sqlDialect))) {
+    meta.errors.push(`Value ${JSON.stringify(currentValue)} can't be represented in ${config.settings.sqlDialect}`);
+    ret = undefined;
   } else {
     if (typeof fieldWidgetDef?.sqlFormatValue === "function") {
       const fn = fieldWidgetDef.sqlFormatValue;
@@ -229,9 +232,9 @@ const formatValue = (meta, config, currentValue, valueSrc, valueType, fieldWidge
       ret = fn.call(config.ctx, ...args);
     } else {
       if (Array.isArray(currentValue)) {
-        ret = currentValue.map(v => SqlString.escape(v));
+        ret = currentValue.map(v => SqlString.escapeStr(v, config.settings.sqlDialect));
       } else {
-        ret = SqlString.escape(currentValue);
+        ret = SqlString.escapeStr(currentValue, config.settings.sqlDialect);
       }
     }
   }

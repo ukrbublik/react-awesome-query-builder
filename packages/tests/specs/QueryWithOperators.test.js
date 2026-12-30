@@ -874,6 +874,284 @@ describe("query with ops", () => {
     });
   });
 
+  describe("escape of quotes and backslashes in SQL", () => {
+    const str = { var: "str" };
+    // value is: a\b'c%
+    const value = "a\\b'c%";
+    const like = { and: [{ in: [value, str] }] };
+    // tip: JsonLogic doesn't support starts_with and ends_with, so use SpEL
+    const startsWith = String.raw`str.startsWith('a\b''c%')`;
+    const endsWith = String.raw`str.endsWith('a\b''c%')`;
+    const equal = { and: [{ "==": [str, value] }] };
+    const oreillyLike = { and: [{ in: ["O'Reilly", str] }] };
+    const oreillyEqual = { and: [{ "==": [str, "O'Reilly"] }] };
+
+    // SQL should be imported to `query` and exported back without changes
+    const checkRoundTrip = (configFns, name, sql, query) => {
+      const isSpel = typeof query === "string";
+      describe(name, () => {
+        export_checks(configFns, query, isSpel ? "SpEL" : "JsonLogic", { sql });
+        export_checks(configFns, sql, "SQL", { sql, [isSpel ? "spel" : "logic"]: query });
+      });
+    };
+
+    for (const dialect of [undefined, "MySQL"]) {
+      describe(dialect ?? "default dialect", () => {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\\\b\'c\%%'`, like);
+        checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\\\b\'c\%%'`, startsWith);
+        checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\\\b\'c\%'`, endsWith);
+        checkRoundTrip(configFns, "equal", String.raw`str = 'a\\b\'c%'`, equal);
+        checkRoundTrip(configFns, "O'Reilly (like)", String.raw`str LIKE '%O\'Reilly%'`, oreillyLike);
+        checkRoundTrip(configFns, "O'Reilly (equal)", String.raw`str = 'O\'Reilly'`, oreillyEqual);
+
+        describe("doubled quote", () => {
+          export_checks(configFns, "str LIKE '%O''Reilly%'", "SQL", {
+            sql: String.raw`str LIKE '%O\'Reilly%'`,
+            logic: oreillyLike,
+          });
+        });
+      });
+    }
+
+    describe("unsupported LIKE patterns", () => {
+      const error = (pattern) => `Can't import LIKE pattern '${pattern}'. Supported patterns: '%text%', 'text%', '%text'`;
+      for (const dialect of ["MySQL", "PostgreSQL"]) {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        for (const pattern of ["abc", String.raw`abc\%`, "a%c", "a_c", "a%c%", "%a%c", "%a_c%", "_abc%", "%abc_"]) {
+          for (const op of ["LIKE", "NOT LIKE"]) {
+            describe(`${dialect}: ${op} '${pattern}'`, () => {
+              export_checks(configFns, `str ${op} '${pattern}'`, "SQL", {}, [error(pattern)]);
+              export_checks(configFns, `num = 1 AND str ${op} '${pattern}'`, "SQL", { sql: "num = 1" }, [error(pattern)]);
+            });
+          }
+        }
+      }
+
+      describe("can be supported by custom operator", () => {
+        const with_exact_like = (BasicConfig) => ({
+          ...BasicConfig,
+          operators: {
+            ...BasicConfig.operators,
+            exact_like: {
+              label: "Is like",
+              sqlOp: "LIKE",
+              valueSources: ["value"],
+              sqlFormatOp: (field) => `${field} LIKE 'abc'`,
+              sqlImport: (sqlObj) => {
+                if (sqlObj?.operator !== "LIKE" || /[%_]/.test(sqlObj.children?.[1]?.value)) {
+                  throw new Error("Not supported");
+                }
+                return { ...sqlObj, operator: "exact_like" };
+              },
+            },
+          },
+          types: {
+            ...BasicConfig.types,
+            text: {
+              ...BasicConfig.types.text,
+              widgets: {
+                ...BasicConfig.types.text.widgets,
+                text: {
+                  ...BasicConfig.types.text.widgets.text,
+                  operators: [...BasicConfig.types.text.widgets.text.operators, "exact_like"],
+                },
+              },
+            },
+          },
+        });
+        export_checks([configs.with_all_types, with_exact_like], "str LIKE 'abc'", "SQL", { sql: "str LIKE 'abc'" });
+      });
+    });
+
+    describe("escaped trailing %", () => {
+      for (const dialect of ["MySQL", "PostgreSQL"]) {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        const cases = [
+          [String.raw`str LIKE '%abc\%'`, String.raw`str LIKE '%abc\%'`],
+          [String.raw`str NOT LIKE '%abc\%'`, String.raw`NOT (str LIKE '%abc\%')`],
+          [String.raw`num = 1 AND str NOT LIKE '%abc\%'`, String.raw`(num = 1 AND NOT (str LIKE '%abc\%'))`],
+        ];
+        for (const [sql, expected] of cases) {
+          describe(`${dialect}: ${sql}`, () => {
+            export_checks(configFns, sql, "SQL", { sql: expected });
+          });
+        }
+      }
+    });
+
+    describe("BigQuery", () => {
+      const configFns = [configs.with_all_types, configs.with_sql_dialect("BigQuery")];
+      checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\\\b\'c\\%%'`, like);
+      checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\\\b\'c\\%%'`, startsWith);
+      checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\\\b\'c\\%'`, endsWith);
+      checkRoundTrip(configFns, "equal", String.raw`str = 'a\\b\'c%'`, equal);
+      checkRoundTrip(configFns, "O'Reilly", String.raw`str LIKE '%O\'Reilly%'`, oreillyLike);
+      checkRoundTrip(configFns, "control chars", String.raw`str = '\x00\b\t\n\r\x1a'`, { and: [{ "==": [str, "\0\b\t\n\r\x1a"] }] });
+      describe("all escape sequences", () => {
+        const sql = String.raw`str = '\x41\X4a\101\u0042\U0001F600\a\b\f\v\?\"\\x41'`;
+        const value = "AJAB\u{1F600}\x07\b\f\v?\"\\x41";
+        export_checks(configFns, sql, "SQL", { logic: { and: [{ "==": [str, value] }] } });
+      });
+    });
+
+    describe("option `database` if `sqlDialect` is not set", () => {
+      const getValue = (sql, database, dialect = undefined) => {
+        const config = [configs.with_all_types, configs.with_sql_dialect(dialect)].reduce((c, f) => f(c), BasicConfig);
+        const { tree, errors } = SqlUtils.loadFromSql(sql, config, { database });
+        expect(errors).to.eql([]);
+        return Utils.getTree(tree).children1[0].properties.value[0];
+      };
+      const getOperator = (sql, database) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), { database });
+        expect(errors).to.eql([]);
+        const { operator, value } = Utils.getTree(tree).children1[0].properties;
+        return [operator, value[0]];
+      };
+      const expectError = (sql, database, error) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), { database });
+        expect(tree).to.equal(undefined);
+        expect(errors.join("; ")).to.contain(error);
+      };
+      const path = String.raw`C:\new\dir`;
+      const equal = String.raw`str = 'C:\new\dir'`;
+      const like = String.raw`str LIKE '%C:\new\dir%'`;
+
+      for (const database of ["TransactSQL", "Sqlite", "DB2", "Athena", "Trino", "FlinkSQL"]) {
+        it(`${database}: backslash is a regular char`, () => {
+          expect(getValue(equal, database)).to.equal(path);
+          expect(getValue(like, database)).to.equal(path);
+          expect(getValue(String.raw`str = 'C:\'`, database)).to.equal("C:\\");
+          expect(getValue("str = 'O''Reilly'", database)).to.equal("O'Reilly");
+          expect(getValue(String.raw`str LIKE '%a\%'`, database)).to.equal("a\\");
+        });
+      }
+      it("Postgresql: backslash is an escape char only in LIKE", () => {
+        expect(getValue(equal, "Postgresql")).to.equal(path);
+        expect(getValue(String.raw`str LIKE '%C:\\new\%%'`, "Postgresql")).to.equal(String.raw`C:\new%`);
+      });
+      it("Snowflake: backslash is an escape char only in strings", () => {
+        expect(getValue(String.raw`str = 'C:\\new'`, "Snowflake")).to.equal(String.raw`C:\new`);
+        expect(getValue(String.raw`str LIKE '%C:\\new%'`, "Snowflake")).to.equal(String.raw`C:\new`);
+      });
+      for (const database of ["MySQL", "MariaDB", "Hive", "Redshift", "BigQuery", undefined]) {
+        it(`${database}: backslash is an escape char`, () => {
+          expect(getValue(String.raw`str = 'C:\\new\'s'`, database)).to.equal(String.raw`C:\new's`);
+          expect(getValue(String.raw`str LIKE '%C:\\\\new%'`, database)).to.equal(String.raw`C:\new`);
+        });
+      }
+      it("options are not changed", () => {
+        const options = {};
+        SqlUtils.loadFromSql("num = 1", configs.with_all_types(BasicConfig), options);
+        expect(options).to.eql({});
+      });
+      it("BigQuery: own escape sequences", () => {
+        expect(getValue(String.raw`str = '\x41'`, "BigQuery")).to.equal("A");
+      });
+      it("`sqlDialect` has priority", () => {
+        expect(getValue(String.raw`str = 'C:\\new'`, "Sqlite", "MySQL")).to.equal(String.raw`C:\new`);
+        expect(getValue(equal, "MySQL", "PostgreSQL")).to.equal(path);
+      });
+      it("ESCAPE in LIKE", () => {
+        expect(getValue(String.raw`str LIKE '%a\%b%' ESCAPE '\'`, "Sqlite")).to.equal("a%b");
+        expect(getValue(String.raw`str LIKE '%a!%b\c%' ESCAPE '!'`, "Sqlite")).to.equal(String.raw`a%b\c`);
+        expect(getValue("str LIKE '%a!_b%' ESCAPE '!'", "MySQL")).to.equal("a_b");
+        expect(getValue("str LIKE '%a😊!b%' ESCAPE '😊'", "Sqlite")).to.equal("a!b");
+        expect(getValue("str LIKE '%a😊%😊😊😀%' ESCAPE '😊'", "Postgresql")).to.equal("a%😊😀");
+        expect(getValue(String.raw`str LIKE '%a\%' ESCAPE ''`, "Postgresql")).to.equal("a\\");
+        expectError("str LIKE '%a!' ESCAPE '!'", "Sqlite", "Can't import LIKE pattern");
+        expectError("str LIKE '%a!%' ESCAPE '!!'", "Sqlite", "ESCAPE should be a single character, but got '!!'");
+      });
+      it("escape sequences are decoded once and by rules of the database", () => {
+        const u = "\\u005c"; // code of \
+        expect(getValue(`str = '${u}x41'`, "BigQuery")).to.equal(String.raw`\x41`);
+        expect(getValue(`str = '${u}${u}'`, "BigQuery")).to.equal(String.raw`\\`);
+        expect(getValue(`str LIKE '%${u}${u}x41%'`, "BigQuery")).to.equal(String.raw`\x41`);
+        expect(getValue(String.raw`str = '\\u0041\\n\n'`, "BigQuery")).to.equal("\\u0041\\n\n");
+        // \u and \f are not escape sequences in MySQL
+        expect(getValue(String.raw`str = '\u0041\f\\u0041\n\\n'`, "MySQL")).to.equal("u0041f\\u0041\n\\n");
+      });
+      it("Snowflake, Hive, Redshift: own escape sequences", () => {
+        expect(getValue(String.raw`str = '\u0041\x42\103\f\0\z\%\\u0041'`, "Snowflake")).to.equal("ABC\f\0z%\\u0041");
+        expect(getValue("str = 'O''Reilly'", "Snowflake")).to.equal("O'Reilly");
+        expect(getValue(String.raw`str = '\u0041\103\Z\f\x41\\u0041'`, "Hive")).to.equal("AC\x1afx41\\u0041");
+        expect(getValue(String.raw`str LIKE '%a\%b%'`, "Hive")).to.equal("a%b");
+        expect(getValue(String.raw`str = '\x41\102\7\f\z\%\\x41'`, "Redshift")).to.equal("AB\x07\fz%\\x41");
+        expect(getValue(String.raw`str LIKE '%a\\_b%'`, "Redshift")).to.equal("a_b");
+        // \% is same as % in string, so it's a wildcard
+        expectError(String.raw`str LIKE '%a\%b%'`, "Redshift", "Can't import LIKE pattern '%a%b%'");
+        expectError(String.raw`str LIKE '%a\%b%'`, "Snowflake", "Can't import LIKE pattern '%a%b%'");
+      });
+      it("BigQuery: raw and triple-quoted strings", () => {
+        const cases = [
+          [`r"''abc''"`, "''abc''"],
+          [`r'""abc""'`, "\"\"abc\"\""],
+          [`r"""abc"""`, "abc"],
+          ["r'''abc'''", "abc"],
+          [`R"""a"b""c'd"""`, "a\"b\"\"c'd"],
+          [`"""a"b""c'd"""`, "a\"b\"\"c'd"],
+          ["'''it's'''", "it's"],
+          [String.raw`"\"\"abc\"\""`, "\"\"abc\"\""],
+          [`"''abc''"`, "''abc''"],
+          [String.raw`r'a\'b\\c\n\u0041'`, String.raw`a\'b\\c\n\u0041`],
+          [String.raw`r"""a\"""b"""`, String.raw`a\"""b`],
+          [String.raw`"""a\n\"\x41\\"""`, "a\n\"A\\"],
+          ["'''a\nb\r\nc'''", "a\nb\nc"],
+          ["''''''", ""],
+        ];
+        for (const [literal, value] of cases) {
+          expect(getOperator(`str = ${literal}`, "BigQuery"), literal).to.eql(["equal", value]);
+          if (/^r|^"""|^'''/i.test(literal)) {
+            expect(getValue(`str = ${literal}`, undefined, "BigQuery"), literal).to.equal(value);
+            expect(getValue(`str = ${literal}`, "BigQuery", "PostgreSQL"), literal).to.equal(value);
+          }
+        }
+        // quotes in comments and names don't start a string
+        expect(getValue("/* it's */ str = r'''a''' -- it's r'''", "BigQuery")).to.equal("a");
+        expect(getValue("`str` = 'r\"\"\"a\"\"\"'", "BigQuery")).to.equal("r\"\"\"a\"\"\"");
+      });
+      it("all kinds of string literals", () => {
+        expect(getOperator("str LIKE \"abc%\"", "BigQuery")).to.eql(["starts_with", "abc"]);
+        expect(getOperator("str LIKE '''abc%'''", "BigQuery")).to.eql(["starts_with", "abc"]);
+        expect(getOperator(String.raw`str LIKE r'a\_b%'`, "BigQuery")).to.eql(["starts_with", "a_b"]);
+        expect(getOperator(String.raw`str = r'a\d'`, "BigQuery")).to.eql(["equal", String.raw`a\d`]);
+        expect(getOperator("str LIKE N'abc%'", "TransactSQL")).to.eql(["starts_with", "abc"]);
+        expect(getOperator("str = N'O''Reilly'", "TransactSQL")).to.eql(["equal", "O'Reilly"]);
+        expect(getOperator("str LIKE N'abc%'", "MySQL")).to.eql(["starts_with", "abc"]);
+        expectError("str LIKE \"a%b\"", "BigQuery", "Can't import LIKE pattern 'a%b'");
+        expectError("str LIKE X'41'", "MySQL", "Can't import LIKE pattern of type hex_string");
+        expectError("str LIKE :param", "MySQL", "Can't import LIKE pattern of type param");
+        expectError("str LIKE E'abc%'", "Postgresql", "Unsupported literal E'abc%'");
+        expectError("str = E'abc'", "Postgresql", "Unsupported literal E'abc'");
+      });
+      it("brackets in LIKE are special only in SQL Server", () => {
+        expect(getOperator("str LIKE '%10[%]%'", "TransactSQL")).to.eql(["like", "10%"]);
+        expect(getOperator("str LIKE 'a[_]b[[]c]%'", "TransactSQL")).to.eql(["starts_with", "a_b[c]"]);
+        for (const pattern of ["%[0-9]%", "%[ab]%", "%[^a]%", "%[^]%", "%a[b%", "%[]%"]) {
+          expectError(`str LIKE '${pattern}'`, "TransactSQL", `Can't import LIKE pattern '${pattern}'`);
+        }
+        expect(getOperator("str LIKE '%[0-9]%'", "Sqlite")).to.eql(["like", "[0-9]"]);
+      });
+    });
+
+    describe("PostgreSQL", () => {
+      const configFns = [configs.with_all_types, configs.with_sql_dialect("PostgreSQL")];
+      checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\b''c\%%'`, like);
+      checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\b''c\%%'`, startsWith);
+      checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\b''c\%'`, endsWith);
+      checkRoundTrip(configFns, "equal", String.raw`str = 'a\b''c%'`, equal);
+      checkRoundTrip(configFns, "O'Reilly", "str LIKE '%O''Reilly%'", oreillyLike);
+      checkRoundTrip(configFns, "trailing backslash", String.raw`str = 'C:\new\'`, { and: [{ "==": [str, "C:\\new\\"] }] });
+      describe("char with code zero", () => {
+        const errors = ["Value \"a\\u0000\" can't be represented in PostgreSQL"];
+        for (const logic of [{ in: ["a\0", str] }, { "==": [str, "a\0"] }]) {
+          export_checks(configFns, { and: [logic] }, "JsonLogic", { sql: [undefined, errors] });
+        }
+      });
+      checkRoundTrip(configFns, "select", "color IN ('yellow')", { and: [{ in: [{ var: "color" }, ["yellow"]] }] });
+    });
+  });
+
   describe("import of unsupported SQL expressions", () => {
     const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
     const getRule = (sql, options) => {

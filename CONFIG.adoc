@@ -500,7 +500,7 @@ Other settings:
 |defaultOperator | |Operator to be selected by default for new rule.
 |caseValueField | |(For ternary mode) Special field config to be used for displaying widget in "then" parts. +
   Example: `{type: "text"}` for simple text input in "then" part
-|sqlDialect | |Affects import/export to SQL. Possible values: `BigQuery`, `PostgreSQL`, `MySQL`.
+|sqlDialect | |Affects import/export to SQL. Possible values: `BigQuery`, `PostgreSQL`, `MySQL`. If not set, strings are escaped as in `MySQL` on export. On import strings are unescaped according to the option `database` of `loadFromSql()` (see https://github.com/taozhi8833998/node-sql-parser[node-sql-parser]), or as in `MySQL` if it is not set too.
 |===
 
 
@@ -639,7 +639,7 @@ where `AND` and `OR` - available conjuctions (logical operators). You can add `N
 |sqlFormatOp |- for SQL format | |Function for advanced formatting SQL WHERE query when just `sqlOp` is not enough. +
   `(string field, string op, mixed value, string valueSrc, string valueType, Object opDef, Object operatorOptions, Object fieldDef) => string` +
   `value` - mixed for `cardinality==1` -or- `Array` for `cardinality>2`
-|sqlImport |- for SQL format | |Function to convert given raw SQL value (not string, but object got from `node-sql-parser`) to `{ children: Array }`. If given expression can't be parsed into current operator, throw an error.
+|sqlImport |- for SQL format | |Function to convert given raw SQL value (not string, but object got from `node-sql-parser`) to `{ children: Array }`. If given expression can't be parsed into current operator, throw an error. To report an error to user on import, return `{ error: string }`.
 |spelOp |+ for SpEL format | |Operator name in SpEL
 |spelFormatOp |- for SpEL format | |Function for advanced formatting query in SpEL when just `spelOp` is not enough. +
   `(string field, string op, mixed value, string valueSrc, string valueType, Object opDef, Object operatorOptions, Object fieldDef) => string` +

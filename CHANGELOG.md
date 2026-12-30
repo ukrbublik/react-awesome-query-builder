@@ -3,6 +3,14 @@
   - Fixed lost `NOT` on import from SQL: `NOT LIKE 'abc%'`, `NOT LIKE '%abc'`, and `NOT` applied to a single condition inside `AND`/`OR`. `NOT` applied to conditions on fields of one group is no longer doubled
   - Fixed export of groups with NOT to ElasticSearch: `NOT (a OR b)` used unsupported `should_not`, `NOT (a AND b)` was exported as `NOT (a OR b)` (issues #830, #723)
   - Fixed search in select, multiselect and tree select widgets of AntDesign, MUI, Material-UI and Fluent UI for list values with numeric titles (issue #1249)
+  - Fixed escaping of quotes and backslashes in SQL export and import
+    - Backslash is escaped in `LIKE` patterns. Before, a value like `a\b` matched `ab` instead of `a\b` in MySQL
+    - For PostgreSQL (`sqlDialect: "PostgreSQL"`) strings are exported as `'O''Reilly'` instead of invalid `'O\'Reilly'`, and backslash is a regular char. Strings with a zero char can't be represented and cause an export error
+    - Strings with escaped quotes and backslashes are unescaped on import from SQL. If `sqlDialect` is not set, the option `database` of `loadFromSql()` is respected, eg. backslash is a regular char for `TransactSQL` and `Sqlite`
+    - `LIKE ... ESCAPE` is supported on import from SQL
+    - All kinds of string literals are supported on import from SQL, eg. `N'abc'` for SQL Server and `"abc"`, `'''abc'''`, `r'a\d'` for BigQuery. Own escape sequences of BigQuery, Snowflake, Hive and Redshift are supported, eg. `'\u0041'`. `LIKE` patterns with character sets like `[0-9]` for SQL Server cause an import error
+    - `LIKE` patterns that can't be represented with "Contains", "Starts with" or "Ends with" (eg. `'abc'`, `'a%c'`, `'%a_c%'`) cause an import error. Before, they were imported with a different meaning
+    - Added `escapeStr()`, `canEscapeStr()` and `unescapeStr()` to `Utils.ExportUtils.SqlString`. `unescapeLike()` now expects a string processed with `unescapeStr()`
   - Import from SQL reports expressions that can't be imported instead of changing their meaning
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
     - Comparison with an operand that can't be imported (eg. unknown function, `CAST()`) is skipped with an import error instead of creating an incomplete rule

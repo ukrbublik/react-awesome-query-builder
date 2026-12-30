@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-redundant-type-constituents, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 
-import type { Meta, OutLogic, OutSelect } from "./types";
+import { SqlDialect, Utils } from "@react-awesome-query-builder/core";
+import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
 import {
   // ext
@@ -137,6 +138,17 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
       ...(children[1].children ?? []),
     ].filter(c => !!c);
   }
+  if (operator === "LIKE" || operator === "NOT LIKE") {
+    const pattern = children[1];
+    if (typeof pattern.value === "string" && isTextType(pattern.valueType)) {
+      const escape = (expr.right as ValueWithEscape).escape?.value;
+      const normPattern = normalizeLikePattern(pattern.value, escape ? getExprStringValue(escape, meta) : undefined, meta);
+      if (normPattern === undefined) {
+        return undefined;
+      }
+      pattern.value = normPattern;
+    }
+  }
   return {
     parentheses,
     not,
@@ -145,10 +157,111 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
   };
 };
 
+// `'%a!%b%' ESCAPE '!'`
+type ValueWithEscape = { escape?: { value?: ValueExpr } };
+
+// Makes \ to be the only escape char, as expected by `sqlImport`
+const normalizeLikePattern = (pattern: string, escapeChar: string | undefined, meta: Meta): string | undefined => {
+  if (escapeChar === undefined && !meta.noLikeEscape) {
+    escapeChar = "\\";
+  }
+  if (escapeChar && Array.from(escapeChar).length > 1) {
+    meta.errors.push(`ESCAPE should be a single character, but got '${escapeChar}'`);
+    return undefined;
+  }
+  // tip: iterate over code points, not UTF-16 code units
+  const chars = Array.from(pattern);
+  let res = "";
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i];
+    if (char === escapeChar) {
+      // tip: escape char at the end is not valid, will be reported by `sqlImport`
+      res += "\\" + (chars[++i] ?? "");
+    } else if (char === "[" && meta.hasLikeBrackets) {
+      // [%] is same as escaped %, but sets and ranges like [abc], [^a], [0-9] are not supported
+      if (chars[i + 2] !== "]" || chars[i + 1] === "^" || chars[i + 1] === "]") {
+        meta.errors.push(`Can't import LIKE pattern '${pattern}'. Character sets and ranges are not supported`);
+        return undefined;
+      }
+      res += "\\" + chars[i + 1];
+      i += 2;
+    } else {
+      res += char === "\\" ? "\\\\" : char;
+    }
+  }
+  return res;
+};
+
+const TEXT_TYPES = ["single_quote_string", "double_quote_string", "string", "var_string", "natural_string"];
+const isTextType = (type?: string): boolean => TEXT_TYPES.includes(type!);
+
+interface EscapeRules {
+  octal: string;
+  hex: string;
+  // any other char after \ is taken as is
+  chars: Record<string, string>;
+}
+
+const ESCAPE_RULES: Record<Exclude<StringDialect, SqlDialect>, EscapeRules> = {
+  // https://docs.snowflake.com/en/sql-reference/data-types-text
+  Snowflake: {
+    octal: "[0-3][0-7]{2}",
+    hex: "x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}",
+    chars: { "0": "\0", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t" },
+  },
+  // Like in MySQL, but supports codes of chars
+  // Same rules are in Spark: https://spark.apache.org/docs/latest/sql-ref-literals.html
+  Hive: {
+    octal: "[01][0-7]{2}",
+    hex: "u[0-9a-fA-F]{4}",
+    // tip: \% and \_ are not changed, they make sense only for LIKE
+    chars: { "0": "\0", "b": "\b", "n": "\n", "r": "\r", "t": "\t", "Z": "\x1a", "%": "\\%", "_": "\\_" },
+  },
+  // Based on old PostgreSQL where all strings are like E''
+  Redshift: {
+    octal: "[0-3]?[0-7]{1,2}",
+    hex: "x[0-9a-fA-F]{1,2}",
+    chars: { "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t" },
+  },
+};
+
+const unescapeByRules = (str: string, quote: string, { octal, hex, chars }: EscapeRules): string => {
+  const regex = new RegExp(`\\\\(?:(${octal})|(${hex})|([^]))|''|""`, "g");
+  return str.replace(regex, (found: string, octalCode?: string, hexCode?: string, char?: string) => {
+    if (octalCode) {
+      return String.fromCharCode(parseInt(octalCode, 8));
+    }
+    if (hexCode) {
+      return String.fromCharCode(parseInt(hexCode.slice(1), 16));
+    }
+    if (char !== undefined) {
+      return chars[char] ?? char;
+    }
+    return found === quote + quote ? quote : found;
+  });
+};
+
+// tip: parser returns content of string literals with escape sequences like \' or ''
+const unescapeString = (str: string, type: string, { sqlDialect }: Meta): string => {
+  // see `hideEscapeSequences`
+  str = str.replace(/\\\\/g, "\\");
+  if (!isTextType(type)) {
+    return str;
+  }
+  const quote = type === "double_quote_string" || type === "string" ? "\"" : "'";
+  if (sqlDialect === "Snowflake" || sqlDialect === "Hive" || sqlDialect === "Redshift") {
+    return unescapeByRules(str, quote, ESCAPE_RULES[sqlDialect]);
+  }
+  return Utils.ExportUtils.SqlString.unescapeStr(str, sqlDialect, quote);
+};
+
 const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number | boolean => {
   let value = expr.value;
   if (expr.type === "boolean" && not) {
     value = !value;
+  }
+  if (typeof value === "string") {
+    value = unescapeString(value, expr.type, meta);
   }
   // todo: date literals?
   return value;
@@ -191,10 +304,16 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 };
 
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
-  const {type: valueType} = expr;
+  const {type} = expr as ValueExpr;
   const value = getExprValue(expr as ValueExpr, meta, not);
+  if (type as string === "default") {
+    // eg. E'abc' in PostgreSQL
+    meta.errors.push(`Unsupported literal ${String(value)}`);
+    return undefined;
+  }
   return {
-    valueType,
+    // tip: `sqlImport` expects `*_quote_string` for text
+    valueType: isTextType(type) && !type.endsWith("_quote_string") ? "single_quote_string" : type,
     value,
   };
 };
