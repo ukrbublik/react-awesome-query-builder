@@ -319,7 +319,7 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
 };
 
 // Names of columns, tables and functions. Unlike in string literals, \ is a regular char there
-const getIdentifier = (expr: string | ValueExpr): string => {
+const getIdentifier = (expr: string | { value: unknown }): string => {
   const name = String(typeof expr === "string" ? expr : expr.value);
   // see `hideEscapeSequences`
   return name.replace(/\\\\/g, "\\");
