@@ -205,7 +205,9 @@ export const buildRule = (config, meta, field, opKey, convertedArgs, spel) => {
     || opNeedsReverse
     || !isRuleGroup && isInRuleGroup // 2+ rules in rule-group should be flat. see inits.with_not_and_in_some in test
   );
-  const needRev = spel?.not && canRev;
+  // Eg. only `not_like` is allowed for the field, but not `like`
+  const mustRev = !!spel && opCanReverse && !canUseOperatorForField(config, field, opKey);
+  const needRev = spel?.not && canRev || mustRev;
   if (needRev) {
     // todo: should be already handled at convertOp ?  or there are special cases to handle here, like rule-group ?
     opKey = opConfig.reversedOp;

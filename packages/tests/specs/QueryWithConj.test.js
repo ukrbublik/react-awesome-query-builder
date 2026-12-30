@@ -218,6 +218,19 @@ describe("query with conjunction", () => {
     }
   });
 
+  describe("should not convert to a range if one of comparisons has NOT in SpEL", () => {
+    for (const spel of [
+      "(!(num >= 5) && !(num <= 2))",
+      "(num >= 1 && !(num <= 5))",
+      "(!(num < 1) || num > 5)",
+      "(num == 2 || (num >= 1 && !(num <= 5)))",
+    ]) {
+      describe(spel, () => {
+        export_checks(configs.with_number_and_string, spel, "SpEL", { spel });
+      });
+    }
+  });
+
   describe("should keep NOT if reversed operator can't be used", () => {
     const with_restricted_operators = (BasicConfig) => ({
       ...BasicConfig,
@@ -317,6 +330,53 @@ describe("query with conjunction", () => {
               expect(errors).to.eql([]);
               expect(Utils.spelFormat(tree2, config)).to.equal(spel);
             });
+          });
+        }
+      });
+    }
+
+    // Eg. `between` is not allowed, but `not_between` is
+    const with_only_negative_operators = (BasicConfig) => ({
+      ...BasicConfig,
+      fields: {
+        num: { type: "number", operators: ["equal", "not_between"] },
+        num2: { type: "number", operators: ["not_equal", "greater_or_equal"] },
+        str: { type: "text", operators: ["not_like", "is_not_null"] },
+        cars: {
+          type: "!group",
+          mode: "array",
+          operators: ["not_equal", "none"],
+          subfields: {
+            year: { type: "number", operators: ["not_equal", "not_between"] },
+          },
+        },
+      },
+    });
+    const spelCasesNegative = [
+      ["(num == 9 || !(num >= 1 && num <= 3))", "(num == 9 || (num < 1 || num > 3))"],
+      ["!(num >= 1 && num <= 3)", "(num < 1 || num > 3)"],
+      ["(num >= 1 && num <= 3)", "!(num < 1 || num > 3)"],
+      ["(num < 1 || num > 3)"],
+      ["(num == 9 && !(num < 1 || num > 3))"],
+      ["num != 9", "!(num == 9)"],
+      ["num2 == 9", "!(num2 != 9)"],
+      ["!(num2 == 9)", "num2 != 9"],
+      ["num2 < 9", "!(num2 >= 9)"],
+      ["str.contains('a')", "!(!(str.contains('a')))"],
+      ["!(str.contains('a'))"],
+      ["str == null", "!(str != null)"],
+      ["cars.size() == 2", "!(cars.size() != 2)"],
+      ["cars.?[year == 1].size() == 0", "cars.?[!(year != 1)].size() == 0"],
+      ["cars.?[!(year >= 1 && year <= 3)].size() == 0", "cars.?[(year < 1 || year > 3)].size() == 0"],
+    ];
+    for (const [name, configFns] of [
+      ["reverseOperatorsForNot == true", [with_only_negative_operators, configs.with_reverse_operators]],
+      ["reverseOperatorsForNot == false", [with_only_negative_operators]],
+    ]) {
+      describe(`only reversed operator is allowed for field, ${name}`, () => {
+        for (const [spel, expected] of spelCasesNegative) {
+          describe(`SpEL ${spel}`, () => {
+            export_checks(configFns, spel, "SpEL", { spel: expected ?? spel });
           });
         }
       });
