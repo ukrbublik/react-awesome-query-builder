@@ -3,6 +3,20 @@ import * as Utils from "../../utils";
 const { logger } = Utils.OtherUtils;
 
 
+// `num >= 1 && num <= 5`
+export const isBetweenNormal = ({type, children}) => (
+  type == "op-and" && children.length == 2
+  && children[0].type == "op-ge" && children[1].type == "op-le"
+  && !children[0].not && !children[1].not
+);
+// `num < 1 || num > 5`
+export const isBetweenRev = ({type, children}) => (
+  type == "op-or" && children.length == 2
+  && children[0].type == "op-lt" && children[1].type == "op-gt"
+  && !children[0].not && !children[1].not
+);
+const isBetween = (expr) => isBetweenNormal(expr) || isBetweenRev(expr);
+
 export const postprocessCompiled = (expr, meta, parentExpr = null) => {
   const type = expr.getType();
   let children = expr.getChildren().map(child => postprocessCompiled(child, meta, expr));
@@ -10,10 +24,7 @@ export const postprocessCompiled = (expr, meta, parentExpr = null) => {
   // flatize OR/AND
   if (type == "op-or" || type == "op-and") {
     children = children.reduce((acc, child) => {
-      const isBetweenNormal = (child.type == "op-and" && child.children.length == 2 && child.children[0].type == "op-ge" && child.children[1].type == "op-le");
-      const isBetweenRev = (child.type == "op-or" && child.children.length == 2 && child.children[0].type == "op-lt" && child.children[1].type == "op-gt");
-      const isBetween = isBetweenNormal || isBetweenRev;
-      const canFlatize = child.type == type && !child.not && !isBetween;
+      const canFlatize = child.type == type && !child.not && !isBetween(child);
       const flat = canFlatize ? child.children : [child];
       return [...acc, ...flat];
     }, []);

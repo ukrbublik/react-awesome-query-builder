@@ -2,7 +2,7 @@ import * as Utils from "../../utils";
 
 const { isObject, uuid } = Utils.OtherUtils;
 const { defaultConjunction, defaultGroupConjunction } = Utils.DefaultUtils;
-const { getFieldConfig, getWidgetForFieldOp } = Utils.ConfigUtils;
+const { getFieldConfig, getWidgetForFieldOp, canUseOperatorForField } = Utils.ConfigUtils;
 
 
 // export const wrapInDefaultConjRuleGroup = (rule, parentField, parentFieldConfig, config, conj) => {
@@ -198,15 +198,16 @@ export const buildRule = (config, meta, field, opKey, convertedArgs, spel) => {
   const isInRuleGroup = parentFieldConfig?.type == "!group";
 
   let opConfig = config.operators[opKey];
-  const reversedOpConfig = config.operators[opConfig?.reversedOp];
   const opNeedsReverse = spel?.not && ["between"].includes(opKey);
-  const opCanReverse = !!reversedOpConfig;
+  const opCanReverse = canUseOperatorForField(config, field, opConfig?.reversedOp);
   const canRev = opCanReverse && (
     !!config.settings.reverseOperatorsForNot
     || opNeedsReverse
     || !isRuleGroup && isInRuleGroup // 2+ rules in rule-group should be flat. see inits.with_not_and_in_some in test
   );
-  const needRev = spel?.not && canRev || opNeedsReverse;
+  // Eg. only `not_like` is allowed for the field, but not `like`
+  const mustRev = !!spel && opCanReverse && !canUseOperatorForField(config, field, opKey);
+  const needRev = spel?.not && canRev || mustRev;
   if (needRev) {
     // todo: should be already handled at convertOp ?  or there are special cases to handle here, like rule-group ?
     opKey = opConfig.reversedOp;

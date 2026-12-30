@@ -1,10 +1,10 @@
 import { wrapInDefaultConj, buildCase, buildSimpleSwitch, buildRuleGroup, buildRule } from "./builder";
-import { convertPath } from "./postprocess";
+import { convertPath, isBetweenNormal, isBetweenRev } from "./postprocess";
 import { buildFuncSignatures } from "./conv";
 import * as Utils from "../../utils";
 
 const { isJsonCompatible, isObject, uuid, logger } = Utils.OtherUtils;
-const { getFieldConfig, getFuncConfig, normalizeField, iterateFuncs, getWidgetForFieldOp } = Utils.ConfigUtils;
+const { getFieldConfig, getFuncConfig, normalizeField, iterateFuncs, getWidgetForFieldOp, canUseOperatorForField } = Utils.ConfigUtils;
 
 // spel type => raqb type
 const SpelPrimitiveTypes = {
@@ -100,10 +100,8 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
   }
 
   // between
-  const isBetweenNormal = (op == "and" && spel.children.length == 2 && spel.children[0].type == "op-ge" && spel.children[1].type == "op-le");
-  const isBetweenRev = (op == "or" && spel.children.length == 2 && spel.children[0].type == "op-lt" && spel.children[1].type == "op-gt");
-  const isBetween = isBetweenNormal || isBetweenRev;
-  if (isBetween) {
+  const isRev = isBetweenRev(spel);
+  if (isRev || isBetweenNormal(spel)) {
     const [left, from] = spel.children[0].children;
     const [right, to] = spel.children[1].children;
     const isSameSource = compareArgs(left, right, spel, conv, config, meta, parentSpel);
@@ -117,10 +115,24 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
           from,
           to
         ],
-        not: isBetweenRev,
+        not: isRev,
       };
       oneSpel._groupField = parentSpel?._groupField;
-      return convertOp(oneSpel, conv, config, meta, parentSpel);
+      res = convertOp(oneSpel, conv, config, meta, parentSpel);
+      if (res && spel.not) {
+        // `!(num >= 1 && num <= 5)`
+        const children = Object.values(res.children1 ?? {});
+        if (res.type !== "group") {
+          res = wrapInDefaultConj(res, config, true);
+        } else if (res.properties.not && children.length === 1) {
+          // double NOT, eg. `between` was converted to NOT `not_between`
+          res = children[0];
+        } else {
+          res.properties.not = !res.properties.not;
+        }
+        spel.not = false; // already handled
+      }
+      return res;
     }
   }
 
@@ -212,11 +224,13 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
     }
 
     let opConfig = config.operators[opKey];
-    const reversedOpConfig = config.operators[opConfig?.reversedOp];
     const opNeedsReverse = spel.not && ["between"].includes(opKey);
-    const opCanReverse = !!reversedOpConfig;
+    const opField = groupField ?? fieldObj?.value;
+    const opCanReverse = canUseOperatorForField(config, opField, opConfig?.reversedOp);
     const canRev = opCanReverse && (!!config.settings.reverseOperatorsForNot || opNeedsReverse);
-    const needRev = spel.not && canRev || opNeedsReverse;
+    // Eg. only `not_between` is allowed for the field, but not `between`
+    const mustRev = opCanReverse && !canUseOperatorForField(config, opField, opKey);
+    const needRev = spel.not && canRev || mustRev;
     if (needRev) {
       opKey = opConfig.reversedOp;
       opConfig = config.operators[opKey];
@@ -243,7 +257,7 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
       res = buildRule(config, meta, field, opKey, convertedArgs, spel);
     }
 
-    if (needWrapWithNot) {
+    if (needWrapWithNot && res) {
       if (res.type !== "group") {
         res = wrapInDefaultConj(res, config, true);
       } else {
