@@ -149,6 +149,11 @@ const getCommonGroupField = (fields: string[], config: Config): string | undefin
 
 const groupToMaybeRuleGroup = (grp: JsonGroup, config: Config): JsonRuleGroup | JsonGroup => {
   const fields = (grp.children1 ?? [])
+    .map(ch => {
+      // tip: rule with NOT is wrapped in group, see `convertToTree`
+      const children = ch.type === "group" ? (ch.children1 as JsonAnyRule[] | undefined) : undefined;
+      return children?.length === 1 ? children[0] : ch;
+    })
     .filter(ch => ch.type === "rule" || ch.type === "rule_group")
     .map(rule => (rule as JsonRule | JsonRuleGroup).properties?.field)
     .filter(f => !!f) as string[];  
