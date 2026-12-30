@@ -21,7 +21,7 @@ export type SessionData = {
   zipConfig?: ZipConfig;
 };
 export type Session = IronSession & {
-  id: string;
+  id?: string;
 };
 
 // Wrappers
@@ -94,6 +94,9 @@ export const saveSessionData = async (req: IncomingMessage, newData: SessionData
 
 export const getSessionData = async (req: IncomingMessage): Promise<SessionData> => {
   const sid = (req.session as Session).id;
+  if (!sid) {
+    return {};
+  }
   if (redis) {
     return await redis.json.get(`sessions.${sid}`) as SessionData;
   } else {
