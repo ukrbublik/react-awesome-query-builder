@@ -517,6 +517,10 @@ interface Validation {
   isValidTree(tree: ImmutableTree, config: Config): boolean;
   getTreeBadFields(tree: ImmutableTree, config: Config): Array<FieldPath>;
 
+  validateValue(
+    config: Config, leftField: AnyFieldValue | null, field: AnyFieldValue | null, operator: string | null,
+    value: any, valueType?: string | null, valueSrc?: ValueSource | null
+  ): [fixedValue: any, errors: ValidationError[] | undefined];
   translateValidation(tr: Translatable): string;
   translateValidation(key: Translatable["key"], args?: Translatable["args"]): string;
 
@@ -584,6 +588,7 @@ interface ConfigUtils {
   isDirtyJSX(jsx: any): boolean;
   cleanJSX(jsx: any): any;
   applyJsonLogic: JsonLogicUtils["applyJsonLogic"];
+  getValueSourcesForFieldOp(config: Config, field: AnyFieldValue, operator: string): ValueSource[];
   iterateFuncs(config: Config): Iterable<[funcPath: string, funcConfig: Func]>;
   iterateFields(config: Config): Iterable<[fieldPath: string, fieldConfig: Field, fieldKey: string]>;
 }

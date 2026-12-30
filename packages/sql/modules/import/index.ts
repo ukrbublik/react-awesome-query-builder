@@ -13,6 +13,8 @@ import { convertToTree, findColumn } from "./convert";
 
 const logger = Utils.OtherUtils.logger;
 
+const DEFAULT_DATABASE = "Postgresql";
+
 // Values of option `database` where \ is a regular char in string literals, like in PostgreSQL
 const DATABASES_WITH_STANDARD_STRINGS = ["postgresql", "transactsql", "sqlite", "db2", "athena", "trino", "flinksql"];
 // Values of option `database` where \ is not an escape char in LIKE patterns, if ESCAPE is not used
@@ -40,13 +42,12 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
   };
 };
 
-// Values of option `database` where names are in double quotes.
-// Tip: for "postgresql" and "redshift" parser returns names
-const DATABASES_WITH_DOUBLE_QUOTED_NAMES = ["transactsql", "snowflake", "db2", "athena", "trino"];
+// Values of option `database` where names are in double quotes
+const DATABASES_WITH_DOUBLE_QUOTED_NAMES = ["postgresql", "redshift", "transactsql", "snowflake", "db2", "athena", "trino"];
 
 const getDoubleQuotes = (config: Config, options?: SqlParseOption): DoubleQuotes => {
   const { sqlDialect } = config.settings;
-  const database = options?.database?.toLowerCase();
+  const database = (options?.database ?? DEFAULT_DATABASE).toLowerCase();
   if (sqlDialect === "MySQL" || sqlDialect === "BigQuery") {
     return "string";
   }
@@ -54,7 +55,7 @@ const getDoubleQuotes = (config: Config, options?: SqlParseOption): DoubleQuotes
     // https://www.sqlite.org/quirks.html#double_quoted_string_literals_are_accepted
     return "nameOrString";
   }
-  return sqlDialect === "PostgreSQL" || DATABASES_WITH_DOUBLE_QUOTED_NAMES.includes(database!) ? "name" : "string";
+  return sqlDialect === "PostgreSQL" || DATABASES_WITH_DOUBLE_QUOTED_NAMES.includes(database) ? "name" : "string";
 };
 
 // Comments, quoted names, strings
@@ -116,7 +117,7 @@ export const loadFromSql = (
   // Normalize
   if (!options?.database) {
     // todo
-    options = { ...options, database: "Postgresql" };
+    options = { ...options, database: DEFAULT_DATABASE };
   }
   if (!sqlStr.startsWith("SELECT ")) {
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;

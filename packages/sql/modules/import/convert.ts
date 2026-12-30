@@ -207,6 +207,26 @@ const resolveEmptyOperator = (
   return undefined;
 };
 
+// Validation would silently remove a rule with a field or function that can't be used as a value of the operator.
+// Returns text of an error
+const validateOperand = (operand: ValueObj, properties: RuleProperties, config: Config): string | undefined => {
+  const { field, operator } = properties;
+  const { value, valueType, valueSrc } = operand;
+  if (valueSrc === "value" || !field || !Utils.ConfigUtils.getFieldConfig(config, field)) {
+    return undefined;
+  }
+  if (valueSrc === "field") {
+    const [_value, errors] = Utils.Validation.validateValue(config, field, field, operator!, value, valueType, valueSrc);
+    if (errors?.length) {
+      return Utils.Validation.translateValidation(errors[0]);
+    }
+  }
+  if (!Utils.ConfigUtils.getValueSourcesForFieldOp(config, field, operator!).includes(valueSrc as ValueSource)) {
+    return `Operator "${operator}" doesn't support ${valueSrc === "field" ? `field ${value}` : "function"} as a value`;
+  }
+  return undefined;
+};
+
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
   let opKeys = conv.operators[logic.operator!];
   let opKey = opKeys?.[0];
@@ -307,6 +327,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = false;
   }
 
+  const operandErrors: string[] = [];
   right.forEach((v, i) => {
     if (v) {
       properties.valueSrc![i] = v?.valueSrc as ValueSource;
@@ -321,6 +342,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (valueType && v?.valueSrc === "value") {
         finalVal = checkSimpleValueType(finalVal, valueType);
       }
+      const error = validateOperand({ ...v, valueType } as ValueObj, properties, config);
+      if (error) {
+        operandErrors.push(error);
+      }
       properties.valueType![i] = valueType;
       properties.value[i] = finalVal;
       if (v?.valueError) {
@@ -328,6 +353,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       }
     }
   });
+  if (operandErrors.length) {
+    meta.errors.push(...operandErrors);
+    return undefined;
+  }
   return {
     type: "rule",
     properties,
@@ -367,12 +396,15 @@ const resolveField = (logic: OutLogic, config: Config): string => {
   return fullName;
 };
 
-// Finds a field by name of a column. Names are case-insensitive, like in SQLite
+// tip: `toLowerCase()` would also change letters like É, but SQLite doesn't
+const toLowerCaseAscii = (str: string): string => str.replace(/[A-Z]+/g, s => s.toLowerCase());
+
+// Finds a field by name of a column. Names are case-insensitive (only for ASCII letters), like in SQLite
 export const findColumn = (name: string, config: Config): string | undefined => {
   let found: string | undefined;
   let foundPriority = 0;
   for (const [fieldPath, _fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
-    if (fieldKey.toLowerCase() === name.toLowerCase()) {
+    if (toLowerCaseAscii(fieldKey) === toLowerCaseAscii(name)) {
       const priority = 1 + (fieldPath === fieldKey ? 1 : 0) + (fieldKey === name ? 2 : 0);
       if (priority > foundPriority) {
         found = fieldPath;

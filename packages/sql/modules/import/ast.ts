@@ -156,8 +156,13 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
   if (operator === "LIKE" || operator === "NOT LIKE") {
     const pattern = children[1];
     if (typeof pattern.value === "string" && isTextType(pattern.valueType)) {
-      const escape = (expr.right as ValueWithEscape).escape?.value;
-      const normPattern = normalizeLikePattern(pattern.value, escape ? getExprStringValue(escape, meta) : undefined, meta);
+      const escapeExpr = (expr.right as ValueWithEscape).escape?.value;
+      const escape = escapeExpr && processValue(escapeExpr, meta);
+      if (escape?.field) {
+        meta.errors.push(`ESCAPE should be a string, but got field ${escape.field}`);
+        return undefined;
+      }
+      const normPattern = normalizeLikePattern(pattern.value, escape ? String(escape.value) : undefined, meta);
       if (normPattern === undefined) {
         return undefined;
       }
@@ -280,11 +285,6 @@ const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number
   }
   // todo: date literals?
   return value;
-};
-
-const getExprStringValue = (expr: ValueExpr, meta: Meta, not = false): string => {
-  const v = getExprValue(expr, meta, not);
-  return String(v);
 };
 
 const processExprList = (expr: ExprList, meta: Meta, not = false): OutLogic | undefined => {

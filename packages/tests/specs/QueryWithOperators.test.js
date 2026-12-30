@@ -1512,9 +1512,76 @@ describe("query with ops", () => {
       expect(load("str = \"B\"", "Sqlite")).to.eql([["str", "equal", { field: "b" }]]);
     });
 
-    it("unknown name is not a string for other databases", () => {
+    it("Sqlite: only ASCII letters are case-insensitive in names", () => {
+      const conf = { ...config, fields: { ...config.fields, "é": text, "aé": text, "ſ": text, "K": text } };
+      expect(load("str = \"é\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "é" }]]);
+      expect(load("str = \"Aé\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "aé" }]]);
+      for (const name of ["É", "AÉ", "S", "s"]) {
+        expect(load(`str = "${name}"`, "Sqlite", conf), name).to.eql([["str", "equal", name]]);
+      }
+      expect(load("str = \"k\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "K" }]]);
+      // \u212A is Kelvin sign, its lower case is "k"
+      expect(load("str = \"\u212A\"", "Sqlite", conf)).to.eql([["str", "equal", "\u212A"]]);
+    });
+
+    // Rest of conditions should be kept, and there should be exactly one error
+    const expectError = (cond, error, database, conf = config) => {
+      const { tree, errors } = SqlUtils.loadFromSql(`num = 1 AND ${cond}`, conf, { database });
+      expect(errors, `${database}: ${cond}`).to.eql([error]);
+      expect(Utils.getTree(tree).children1.length, cond).to.equal(1);
+    };
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql", "Redshift"]) {
+      it(`${database}: field that can't be used as a value is reported`, () => {
+        for (const [cond, error] of [
+          ["str LIKE \"b\"", "Operator \"like\" doesn't support field b as a value"],
+          ["str NOT LIKE \"b\"", "Operator \"not_like\" doesn't support field b as a value"],
+          ["str LIKE b", "Operator \"like\" doesn't support field b as a value"],
+          ["str LIKE LOWER(\"b\")", "Operator \"like\" doesn't support function as a value"],
+          ["str = \"str\"", "Can't compare field str with itself"],
+          ["str <> \"str\"", "Can't compare field str with itself"],
+          ["num BETWEEN 1 AND \"num\"", "Can't compare field num with itself"],
+          ["num BETWEEN \"num\" AND 5", "Can't compare field num with itself"],
+        ]) {
+          expectError(cond, error, database);
+        }
+      });
+    }
+
+    it("comparison that is forbidden by config is reported", () => {
+      const conf = {
+        ...config,
+        settings: { ...config.settings, canCompareFieldWithField: (_left, _leftConf, right) => right !== "b" },
+      };
+      expectError("str = \"b\"", "Can't compare field str with b", "Sqlite", conf);
+      expect(load("\"b\" = \"str\"", "Sqlite", conf)).to.eql([["b", "equal", { field: "str" }]]);
+    });
+
+    it("comparison of a function with its argument is supported", () => {
+      expect(load("LOWER(\"str\") = \"str\"", "Sqlite")).to.eql([["str", "equal", { field: "str" }]]);
+    });
+
+    it("name in ESCAPE is reported", () => {
+      const error = "ESCAPE should be a string, but got field b";
+      // tip: ESCAPE is not supported by parser for TransactSQL, DB2 and Athena
+      for (const database of ["Sqlite", "Snowflake", "Trino", "Postgresql", "Redshift", undefined]) {
+        expectError("str LIKE 'abx%' ESCAPE \"b\"", error, database);
+        expectError("str NOT LIKE 'abx%' ESCAPE \"b\"", error, database);
+      }
+      expectError("str LIKE 'abx%' ESCAPE \"B\"", error, "Sqlite");
+      expectError("str LIKE 'a!%x%' ESCAPE \"!\"", "ESCAPE should be a string, but got field !", "Snowflake");
+      expectError("str LIKE 'abx%' ESCAPE \"b\"", error, "MySQL", withDialect("PostgreSQL"));
+    });
+
+    it("string in double quotes can be used in ESCAPE", () => {
+      expect(load("str LIKE 'a!%x%' ESCAPE \"!\"", "Sqlite")).to.eql([["str", "starts_with", "a%x"]]);
+      expect(load("str LIKE 'ab%x%' ESCAPE \"b\"", "MySQL")).to.eql([["str", "starts_with", "a%x"]]);
+      expect(load("str LIKE 'ab%x%' ESCAPE \"b\"", "Sqlite", withDialect("MySQL"))).to.eql([["str", "starts_with", "a%x"]]);
+    });
+
+    it("unknown name is reported for other databases", () => {
       for (const database of ["TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql"]) {
-        expect(load("str = \"zz\"", database)).to.eql([["str", "equal", { field: "zz" }]]);
+        expectError("str = \"zz\"", "No config for field zz", database);
       }
     });
 
