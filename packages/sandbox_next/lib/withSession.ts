@@ -22,7 +22,7 @@ export type SessionData = {
   zipConfig?: ZipConfig;
 };
 type SessionIdentity = {
-  id: string;
+  id?: string;
 };
 type Session = IronSession<SessionIdentity>;
 type SessionRequest = IncomingMessage & { session: Session };
