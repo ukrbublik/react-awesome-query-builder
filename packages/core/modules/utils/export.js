@@ -14,13 +14,21 @@ SqlString.trim = (val) => {
     return val;
 };
 
+SqlString.canEscapeStr = (val, sqlDialect = undefined) => {
+  return !(sqlDialect === "PostgreSQL" && typeof val === "string" && val.includes("\0"));
+};
+
 // Escapes value to be used as SQL literal
+// Can throw, see `canEscapeStr`
 SqlString.escapeStr = (val, sqlDialect = undefined) => {
   if (sqlDialect === "PostgreSQL" && typeof val === "string") {
     // With `standard_conforming_strings` (on by default) \ is a regular char, and only ' should be escaped (doubled)
-    // Char with code zero is not allowed
+    // Char with code zero can't be represented
     // https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS
-    return "'" + val.replace(/\0/g, "").replace(/'/g, "''") + "'";
+    if (!SqlString.canEscapeStr(val, sqlDialect)) {
+      throw new Error("PostgreSQL doesn't support character with code zero in strings");
+    }
+    return "'" + val.replace(/'/g, "''") + "'";
   }
   return SqlString.escape(val);
 };

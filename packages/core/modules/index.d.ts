@@ -613,6 +613,7 @@ interface ExportUtils extends PickDeprecated<SpelUtils, "spelFixList" | "spelEsc
   SqlString: {
     trim(val?: string): string;
     escape(val?: string): string;
+    canEscapeStr(val?: any, sqlDialect?: SqlDialect): boolean;
     escapeStr(val?: any, sqlDialect?: SqlDialect): string;
     unescapeStr(val?: string, sqlDialect?: SqlDialect, quote?: string): string;
     escapeLike(val?: string, any_start?: boolean, any_end?: boolean, sqlDialect?: SqlDialect): string;

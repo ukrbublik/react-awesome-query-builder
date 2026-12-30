@@ -206,6 +206,11 @@ const operators = {
             sqlObj.operator = "starts_with";
             sqlObj.not = not ? !sqlObj.not : sqlObj.not;
             return sqlObj;
+          } else if (/^(?:[^\\%_]|\\[^])*$/.test(pattern)) {
+            // no wildcards
+            right.value = this.utils.SqlString.unescapeLike(pattern, sqlDialect);
+            sqlObj.operator = not ? "not_equal" : "equal";
+            return sqlObj;
           }
         }
       }

@@ -576,6 +576,24 @@ describe("query with ops", () => {
       });
     }
 
+    describe("escaped trailing %", () => {
+      for (const dialect of ["MySQL", "PostgreSQL"]) {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        const cases = [
+          [String.raw`str LIKE '%abc\%'`, String.raw`str LIKE '%abc\%'`],
+          [String.raw`str NOT LIKE '%abc\%'`, String.raw`NOT (str LIKE '%abc\%')`],
+          [String.raw`num = 1 AND str NOT LIKE '%abc\%'`, String.raw`(num = 1 AND NOT (str LIKE '%abc\%'))`],
+          [String.raw`str LIKE 'abc\%'`, "str = 'abc%'"],
+          [String.raw`str NOT LIKE 'abc\%'`, "str <> 'abc%'"],
+        ];
+        for (const [sql, expected] of cases) {
+          describe(`${dialect}: ${sql}`, () => {
+            export_checks(configFns, sql, "SQL", { sql: expected });
+          });
+        }
+      }
+    });
+
     describe("BigQuery", () => {
       const configFns = [configs.with_all_types, configs.with_sql_dialect("BigQuery")];
       checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\\\b\'c\\%%'`, like);
@@ -593,6 +611,12 @@ describe("query with ops", () => {
       checkRoundTrip(configFns, "equal", String.raw`str = 'a\b''c%'`, equal);
       checkRoundTrip(configFns, "O'Reilly", "str LIKE '%O''Reilly%'", oreillyLike);
       checkRoundTrip(configFns, "trailing backslash", String.raw`str = 'C:\new\'`, { and: [{ "==": [str, "C:\\new\\"] }] });
+      describe("char with code zero", () => {
+        const errors = ["Value \"a\\u0000\" can't be represented in PostgreSQL"];
+        for (const logic of [{ in: ["a\0", str] }, { "==": [str, "a\0"] }]) {
+          export_checks(configFns, { and: [logic] }, "JsonLogic", { sql: [undefined, errors] });
+        }
+      });
       checkRoundTrip(configFns, "select", "color IN ('yellow')", { and: [{ in: [{ var: "color" }, ["yellow"]] }] });
     });
   });
