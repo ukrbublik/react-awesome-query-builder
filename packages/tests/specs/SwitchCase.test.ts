@@ -46,6 +46,13 @@ describe("query with switch-case", () => {
       ["IF(color IN ('yellow', FOO(1)), 'yes', 'no')", listErrors],
       ["IF(num = 1, FOO(1), 'no')", funcErrors],
       ["IF(num = 1, 'yes', FOO(1))", funcErrors],
+      ["IF(num = -num, 'yes', 'no')", ["Unexpected unary operator -"]],
+      ["IF(num = 1 AND num = -num, 'yes', 'no')", ["Unexpected unary operator -"]],
+      ["IF(num = 1 OR num = FOO(1), 'yes', 'no')", funcErrors],
+      ["IF(num = 1, CAST(2 AS CHAR), CAST(3 AS CHAR))", ["Unexpected logic type cast", "Unexpected logic type cast"]],
+      ["IF(num = 1, 'yes', IF(num = 2, CAST(2 AS CHAR), 'no'))", ["Unexpected logic type cast"]],
+      ["IF(color IN ('yellow', CAST('green' AS CHAR)), 'yes', 'no')", ["Unexpected logic type cast"]],
+      ["IF(num = 1)", ["Function IF should have 3 arguments, but got 1"]],
     ];
     for (const [sql, errors] of cases) {
       describe(sql, () => {

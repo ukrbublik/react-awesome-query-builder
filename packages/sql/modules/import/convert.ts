@@ -52,8 +52,8 @@ const convertTernary = (logic: OutLogic, conv: Conv, config: Config, meta: Meta,
   const cases = (ternaryChildren ?? []).map(([cond, val]) => {
     return buildCase(cond, val, conv, config, meta, logic);
   });
-  if (cases.some(c => !c)) {
-    // tip: Omitting a single case would change the result of other cases, so skip the entire expression. Errors are already reported
+  if (cases.some(c => !c) || meta.errors.length) {
+    // tip: Omitting a single case, or a part of its condition, would change the result, so skip the entire expression. Errors are already reported
     return undefined;
   }
   return {

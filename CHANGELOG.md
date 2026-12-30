@@ -8,9 +8,10 @@
     - For PostgreSQL (`sqlDialect: "PostgreSQL"`) strings are exported as `'O''Reilly'` instead of invalid `'O\'Reilly'`, and backslash is a regular char. Strings with a zero char can't be represented and cause an export error
     - Strings with escaped quotes and backslashes are unescaped on import from SQL. If `sqlDialect` is not set, the option `database` of `loadFromSql()` is respected, eg. backslash is a regular char for `TransactSQL` and `Sqlite`
     - `LIKE ... ESCAPE` is supported on import from SQL
+    - All kinds of string literals are supported on import from SQL, eg. `N'abc'` for SQL Server and `"abc"`, `r'a\d'` for BigQuery. `LIKE` patterns with character sets like `[0-9]` for SQL Server cause an import error
     - `LIKE` patterns that can't be represented with "Contains", "Starts with" or "Ends with" (eg. `'abc'`, `'a%c'`, `'%a_c%'`) cause an import error. Before, they were imported with a different meaning
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
-    - Comparison with an operand that can't be imported (eg. unknown function) is skipped with an import error instead of creating an incomplete rule
+    - Comparison with an operand that can't be imported (eg. unknown function, `CAST()`) is skipped with an import error instead of creating an incomplete rule
     - Added `escapeStr()`, `canEscapeStr()` and `unescapeStr()` to `Utils.ExportUtils.SqlString`. `unescapeLike()` now expects a string processed with `unescapeStr()`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed import of `NOT` from SpEL and JsonLogic if the reversed operator is not allowed for the field (or missing in config). Eg. `!(num == 2)` was converted to `num != 2` and then removed by validation

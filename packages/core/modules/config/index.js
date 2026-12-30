@@ -207,6 +207,10 @@ const operators = {
             sqlObj.not = not ? !sqlObj.not : sqlObj.not;
           }
           return sqlObj;
+        } else if (right?.value !== undefined) {
+          return {
+            error: `Can't import LIKE pattern of type ${right.valueType}`
+          };
         }
       }
     },

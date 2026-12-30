@@ -34,6 +34,7 @@ const processLogic = (logic: Logic | null | undefined, meta: Meta, not = false):
   if (!logic) {
     return undefined;
   }
+  const errorsCnt = meta.errors.length;
   let ret: OutLogic | undefined;
   if (logic.type === "function") {
     ret = processFunc(logic as SqlFunction, meta, not);
@@ -67,7 +68,16 @@ const processLogic = (logic: Logic | null | undefined, meta: Meta, not = false):
     // todo: aggr_func (like COUNT)
     meta.errors.push(`Unexpected logic type ${logic.type}`);
   }
+  if (!ret && meta.errors.length === errorsCnt) {
+    meta.errors.push(`Can't process logic of type ${logic.type}`);
+  }
   return ret;
+};
+
+// Expression without one of operands would have a different meaning, so returns undefined if any can't be processed
+const processOperands = (operands: Logic[], meta: Meta): OutLogic[] | undefined => {
+  const res = operands.map(o => processLogic(o, meta));
+  return res.every(o => !!o) ? res as OutLogic[] : undefined;
 };
 
 const processConj = (expr: ConjExpr, meta: Meta, not = false): OutLogic | undefined => {
@@ -115,10 +125,10 @@ const processCase = (expr: Case, meta: Meta, not = false): OutLogic | undefined 
 const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | undefined => {
   const parentheses = expr.parentheses;
   const operator = expr.operator;
-  let children = [
-    processLogic(expr.left, meta),
-    processLogic(expr.right, meta),
-  ].filter(c => !!c) as OutLogic[];
+  let children = processOperands([expr.left, expr.right], meta);
+  if (!children) {
+    return undefined;
+  }
   if (operator === "BETWEEN" || operator === "NOT BETWEEN") {
     // flatize BETWEEN
     children = [
@@ -128,10 +138,13 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
   }
   if (operator === "LIKE" || operator === "NOT LIKE") {
     const pattern = children[1];
-    if (typeof pattern?.value === "string") {
+    if (typeof pattern.value === "string" && isTextType(pattern.valueType)) {
       const escape = (expr.right as ValueWithEscape).escape?.value;
-      const escapeChar = escape ? getExprStringValue(escape, meta) : (meta.noLikeEscape ? undefined : "\\");
-      pattern.value = normalizeLikePattern(pattern.value, escapeChar);
+      const normPattern = normalizeLikePattern(pattern.value, escape ? getExprStringValue(escape, meta) : undefined, meta);
+      if (normPattern === undefined) {
+        return undefined;
+      }
+      pattern.value = normPattern;
     }
   }
   return {
@@ -145,33 +158,58 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
 // `'%a!%b%' ESCAPE '!'`
 type ValueWithEscape = { escape?: { value?: ValueExpr } };
 
-// Makes \ to be the escape char, as expected by `sqlImport`
-const normalizeLikePattern = (pattern: string, escapeChar?: string): string => {
-  if (escapeChar === "\\") {
-    return pattern;
+// Makes \ to be the only escape char, as expected by `sqlImport`
+const normalizeLikePattern = (pattern: string, escapeChar: string | undefined, meta: Meta): string | undefined => {
+  if (escapeChar === undefined && !meta.noLikeEscape) {
+    escapeChar = "\\";
   }
+  if (escapeChar && Array.from(escapeChar).length > 1) {
+    meta.errors.push(`ESCAPE should be a single character, but got '${escapeChar}'`);
+    return undefined;
+  }
+  // tip: iterate over code points, not UTF-16 code units
+  const chars = Array.from(pattern);
   let res = "";
-  for (let i = 0; i < pattern.length; i++) {
-    if (pattern[i] === escapeChar && i + 1 < pattern.length) {
-      res += "\\" + pattern[++i];
+  for (let i = 0; i < chars.length; i++) {
+    const char = chars[i];
+    if (char === escapeChar) {
+      // tip: escape char at the end is not valid, will be reported by `sqlImport`
+      res += "\\" + (chars[++i] ?? "");
+    } else if (char === "[" && meta.hasLikeBrackets) {
+      // [%] is same as escaped %, but sets and ranges like [abc], [^a], [0-9] are not supported
+      if (chars[i + 2] !== "]" || chars[i + 1] === "^" || chars[i + 1] === "]") {
+        meta.errors.push(`Can't import LIKE pattern '${pattern}'. Character sets and ranges are not supported`);
+        return undefined;
+      }
+      res += "\\" + chars[i + 1];
+      i += 2;
     } else {
-      res += pattern[i] === "\\" ? "\\\\" : pattern[i];
+      res += char === "\\" ? "\\\\" : char;
     }
   }
   return res;
 };
 
+const TEXT_TYPES = ["single_quote_string", "double_quote_string", "string", "var_string", "natural_string", "regex_string"];
+const isTextType = (type?: string): boolean => TEXT_TYPES.includes(type!);
+
 // tip: parser returns content of string literals with escape sequences like \' or ''
 const unescapeString = (str: string, type: string, { sqlDialect }: Meta): string => {
-  if (sqlDialect === "PostgreSQL") {
-    // see `loadFromSql`
-    str = str.replace(/\\\\/g, "\\");
+  // see `hideEscapeSequences`
+  str = str.replace(/\\\\/g, "\\");
+  if (!isTextType(type)) {
+    return str;
   }
-  if (["single_quote_string", "double_quote_string", "string"].includes(type)) {
-    const quote = type === "single_quote_string" ? "'" : "\"";
-    return Utils.ExportUtils.SqlString.unescapeStr(str, sqlDialect, quote);
+  const quote = type === "double_quote_string" || type === "string" ? "\"" : "'";
+  if (sqlDialect === "BigQuery" && str.length >= 4 && str.startsWith(quote + quote) && str.endsWith(quote + quote)) {
+    // triple-quoted string
+    str = str.slice(2, -2);
   }
-  return str;
+  if (type === "regex_string") {
+    // raw string in BigQuery, like r'\d'
+    return str;
+  }
+  return Utils.ExportUtils.SqlString.unescapeStr(str, sqlDialect, quote);
 };
 
 const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number | boolean => {
@@ -192,9 +230,10 @@ const getExprStringValue = (expr: ValueExpr, meta: Meta, not = false): string =>
 };
 
 const processExprList = (expr: ExprList, meta: Meta, not = false): OutLogic | undefined => {
-  const children = expr.value
-    .map(ev => processLogic(ev, meta, false))
-    .filter(ev => !!ev) as OutLogic[];
+  const children = processOperands(expr.value, meta);
+  if (!children) {
+    return undefined;
+  }
   const valueTypes = children.map(ch => ch.valueType).filter(ev => !!ev);
   const uniqValueTypes = Array.from(new Set(valueTypes));
   const oneValueType = valueTypes.length === children.length && uniqValueTypes.length === 1 ? uniqValueTypes[0] : undefined;
@@ -222,10 +261,16 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 };
 
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
-  const {type: valueType} = expr;
+  const {type} = expr as ValueExpr;
   const value = getExprValue(expr as ValueExpr, meta, not);
+  if (type as string === "default") {
+    // eg. E'abc' in PostgreSQL
+    meta.errors.push(`Unsupported literal ${String(value)}`);
+    return undefined;
+  }
   return {
-    valueType,
+    // tip: `sqlImport` expects `*_quote_string` for text
+    valueType: isTextType(type) && !type.endsWith("_quote_string") ? "single_quote_string" : type,
     value,
   };
 };
@@ -255,6 +300,10 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
 
 const flatizeTernary = (children: OutLogic[], meta: Meta) => {
   const flat: [OutLogic | undefined, OutLogic][] = [];
+  if (children.length !== 3) {
+    meta.errors.push(`Function IF should have 3 arguments, but got ${children.length}`);
+    return undefined;
+  }
   function _processTernaryChildren(tern: OutLogic[]) {
     const [cond, if_val, else_val] = tern;
     if (if_val.func === "IF") {
@@ -274,14 +323,13 @@ const flatizeTernary = (children: OutLogic[], meta: Meta) => {
 const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | undefined => {
   const nameType = expr.name.name[0].type as string;
   const firstName = expr.name.name[0].value;
-  const getArgs = (useNot: boolean): OutLogic[] => {
+  const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {
-        return expr.args.value
-          .map(arg => processLogic(arg, meta, useNot ? not : undefined))
-          .filter(a => !!a) as OutLogic[];
+        return processOperands(expr.args.value, meta);
       } else {
         meta.errors.push(`Unexpected args type for func (${JSON.stringify(expr.name.name)}): ${JSON.stringify(expr.args.type)}`);
+        return undefined;
       }
     }
     return [];
@@ -290,8 +338,10 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
 
   if (nameType === "default" && firstName === "NOT") {
     if (expr.args?.value.length === 1) {
-      const args = getArgs(false);
-      ret = args[0];
+      ret = getArgs()?.[0];
+      if (!ret) {
+        return undefined;
+      }
       // ret.parentheses = true;
       ret.not = !ret.not;
       if (not) {
@@ -301,12 +351,14 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
       meta.errors.push(`Unexpected args for func NOT: ${JSON.stringify(expr.args?.value)}`);
     }
   } else if (nameType === "default" && firstName === "IFNULL") {
-    const args = getArgs(true);
     // const defaultValue = args[1].value;
-    ret = args[0];
+    ret = processLogic(expr.args?.value[0], meta, not);
   } else if (nameType === "default") {
     const flatizeArgs = firstName === "IF";
-    const args = getArgs(false);
+    const args = getArgs();
+    if (!args) {
+      return undefined;
+    }
     ret = {
       func: firstName,
       children: args,
@@ -314,6 +366,9 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     };
     if (flatizeArgs) {
       ret.ternaryChildren = flatizeTernary(args, meta);
+      if (!ret.ternaryChildren) {
+        return undefined;
+      }
     }
     return ret;
   } else {

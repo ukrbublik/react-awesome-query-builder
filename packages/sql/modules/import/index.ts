@@ -18,7 +18,7 @@ const DATABASES_WITH_STANDARD_STRINGS = ["postgresql", "transactsql", "sqlite", 
 // Values of option `database` where \ is not an escape char in LIKE patterns, if ESCAPE is not used
 const DATABASES_WITHOUT_LIKE_ESCAPE = ["transactsql", "sqlite", "db2", "athena", "trino", "flinksql", "snowflake"];
 
-const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "sqlDialect" | "noLikeEscape"> => {
+const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "sqlDialect" | "noLikeEscape" | "hasLikeBrackets"> => {
   const { sqlDialect } = config.settings;
   const database = options?.database?.toLowerCase();
   if (sqlDialect || !database) {
@@ -28,7 +28,21 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
   return {
     sqlDialect: DATABASES_WITH_STANDARD_STRINGS.includes(database) ? "PostgreSQL" : database === "bigquery" ? "BigQuery" : "MySQL",
     noLikeEscape: DATABASES_WITHOUT_LIKE_ESCAPE.includes(database),
+    hasLikeBrackets: database === "transactsql",
   };
+};
+
+// Parser decodes some escape sequences in string literals (like \n and \u0041), but not all, and doesn't respect the dialect.
+// So hide them from parser by doubling \, and decode later in `unescapeString`
+const hideEscapeSequences = (sqlStr: string, sqlDialect: Meta["sqlDialect"]): string => {
+  if (sqlDialect === "PostgreSQL") {
+    // \ is a regular char in string literals
+    return sqlStr.replace(/\\/g, "\\\\");
+  }
+  // tip: parser should see escaped quotes, and it returns them as is
+  return sqlStr.replace(/\\([^])/g, (found, char: string) => (
+    char === "'" || char === "\"" ? found : found.replace(/\\/g, "\\\\")
+  ));
 };
 
 export const loadFromSql = (
@@ -54,10 +68,7 @@ export const loadFromSql = (
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;
   }
 
-  if (meta.sqlDialect === "PostgreSQL") {
-    // Here \ is a regular char in string literals, but parser treats it as escape char
-    sqlStr = sqlStr.replace(/\\/g, "\\\\");
-  }
+  sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
 
   const sqlParser = new NodeSqlParser();
   try {

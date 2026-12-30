@@ -617,6 +617,14 @@ describe("query with ops", () => {
     for (const [sql, errors] of [
       ["num = FOO(1)", funcErrors],
       ["num BETWEEN FOO(1) AND 5", funcErrors],
+      ["num = CAST('1' AS INT)", ["Unexpected logic type cast"]],
+      ["num BETWEEN CAST('1' AS INT) AND 5", ["Unexpected logic type cast"]],
+      ["num BETWEEN 1 AND CAST('5' AS INT)", ["Unexpected logic type cast"]],
+      ["color IN ('yellow', CAST('green' AS CHAR))", ["Unexpected logic type cast"]],
+      ["color NOT IN ('yellow', CAST('green' AS CHAR))", ["Unexpected logic type cast"]],
+      ["NOT (CAST('1' AS CHAR))", ["Unexpected logic type cast"]],
+      ["LOWER(CAST(str AS CHAR)) = 'a'", ["Unexpected logic type cast"]],
+      ["num = -num", ["Unexpected unary operator -"]],
       ["num BETWEEN 1 AND FOO(5)", funcErrors],
       ["color IN ('yellow', FOO(1))", ["Only list of values of one type is supported, but got (yellow, FOO())"]],
     ]) {
@@ -994,6 +1002,17 @@ describe("query with ops", () => {
         expect(errors).to.eql([]);
         return Utils.getTree(tree).children1[0].properties.value[0];
       };
+      const getOperator = (sql, database) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), { database });
+        expect(errors).to.eql([]);
+        const { operator, value } = Utils.getTree(tree).children1[0].properties;
+        return [operator, value[0]];
+      };
+      const expectError = (sql, database, error) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), { database });
+        expect(tree).to.equal(undefined);
+        expect(errors.join("; ")).to.contain(error);
+      };
       const path = String.raw`C:\new\dir`;
       const equal = String.raw`str = 'C:\new\dir'`;
       const like = String.raw`str LIKE '%C:\new\dir%'`;
@@ -1037,6 +1056,42 @@ describe("query with ops", () => {
         expect(getValue(String.raw`str LIKE '%a\%b%' ESCAPE '\'`, "Sqlite")).to.equal("a%b");
         expect(getValue(String.raw`str LIKE '%a!%b\c%' ESCAPE '!'`, "Sqlite")).to.equal(String.raw`a%b\c`);
         expect(getValue("str LIKE '%a!_b%' ESCAPE '!'", "MySQL")).to.equal("a_b");
+        expect(getValue("str LIKE '%a😊!b%' ESCAPE '😊'", "Sqlite")).to.equal("a!b");
+        expect(getValue("str LIKE '%a😊%😊😊😀%' ESCAPE '😊'", "Postgresql")).to.equal("a%😊😀");
+        expect(getValue(String.raw`str LIKE '%a\%' ESCAPE ''`, "Postgresql")).to.equal("a\\");
+        expectError("str LIKE '%a!' ESCAPE '!'", "Sqlite", "Can't import LIKE pattern");
+        expectError("str LIKE '%a!%' ESCAPE '!!'", "Sqlite", "ESCAPE should be a single character, but got '!!'");
+      });
+      it("escape sequences are decoded once and by rules of the database", () => {
+        const u = "\\u005c"; // code of \
+        expect(getValue(`str = '${u}x41'`, "BigQuery")).to.equal(String.raw`\x41`);
+        expect(getValue(`str = '${u}${u}'`, "BigQuery")).to.equal(String.raw`\\`);
+        expect(getValue(`str LIKE '%${u}${u}x41%'`, "BigQuery")).to.equal(String.raw`\x41`);
+        expect(getValue(String.raw`str = '\\u0041\\n\n'`, "BigQuery")).to.equal("\\u0041\\n\n");
+        // \u and \f are not escape sequences in MySQL
+        expect(getValue(String.raw`str = '\u0041\f\\u0041\n\\n'`, "MySQL")).to.equal("u0041f\\u0041\n\\n");
+      });
+      it("all kinds of string literals", () => {
+        expect(getOperator("str LIKE \"abc%\"", "BigQuery")).to.eql(["starts_with", "abc"]);
+        expect(getOperator("str LIKE '''abc%'''", "BigQuery")).to.eql(["starts_with", "abc"]);
+        expect(getOperator(String.raw`str LIKE r'a\_b%'`, "BigQuery")).to.eql(["starts_with", "a_b"]);
+        expect(getOperator(String.raw`str = r'a\d'`, "BigQuery")).to.eql(["equal", String.raw`a\d`]);
+        expect(getOperator("str LIKE N'abc%'", "TransactSQL")).to.eql(["starts_with", "abc"]);
+        expect(getOperator("str = N'O''Reilly'", "TransactSQL")).to.eql(["equal", "O'Reilly"]);
+        expect(getOperator("str LIKE N'abc%'", "MySQL")).to.eql(["starts_with", "abc"]);
+        expectError("str LIKE \"a%b\"", "BigQuery", "Can't import LIKE pattern 'a%b'");
+        expectError("str LIKE X'41'", "MySQL", "Can't import LIKE pattern of type hex_string");
+        expectError("str LIKE :param", "MySQL", "Can't import LIKE pattern of type param");
+        expectError("str LIKE E'abc%'", "Postgresql", "Unsupported literal E'abc%'");
+        expectError("str = E'abc'", "Postgresql", "Unsupported literal E'abc'");
+      });
+      it("brackets in LIKE are special only in SQL Server", () => {
+        expect(getOperator("str LIKE '%10[%]%'", "TransactSQL")).to.eql(["like", "10%"]);
+        expect(getOperator("str LIKE 'a[_]b[[]c]%'", "TransactSQL")).to.eql(["starts_with", "a_b[c]"]);
+        for (const pattern of ["%[0-9]%", "%[ab]%", "%[^a]%", "%[^]%", "%a[b%", "%[]%"]) {
+          expectError(`str LIKE '${pattern}'`, "TransactSQL", `Can't import LIKE pattern '${pattern}'`);
+        }
+        expect(getOperator("str LIKE '%[0-9]%'", "Sqlite")).to.eql(["like", "[0-9]"]);
       });
     });
 

@@ -46,6 +46,7 @@ export interface Meta {
   // call meta
   sqlDialect?: SqlDialect; // defines how string literals are escaped
   noLikeEscape?: boolean; // true if there is no default escape char for LIKE
+  hasLikeBrackets?: boolean; // true if LIKE supports [abc], [^abc]
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;
