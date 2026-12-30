@@ -42,8 +42,7 @@ export const useSkins = (
       <select value={state.skin} onChange={changeSkin}>
         <option key="vanilla">vanilla</option>
         <option key="antd">antd</option>
-        <option key="material">material</option>
-        <option key="mui">mui</option>
+        <option value="mui">MUI v9</option>
         <option key="bootstrap">bootstrap</option>
         <option key="fluent">fluent</option>
       </select>

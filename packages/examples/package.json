@@ -1,6 +1,6 @@
 {
   "name": "@react-awesome-query-builder/examples",
-  "version": "6.7.0-alpha.0",
+  "version": "6.7.0",
   "description": "Local hot-reloadable demo for @react-awesome-query-builder",
   "repository": {
     "type": "git",
@@ -31,10 +31,6 @@
     "@fortawesome/fontawesome-svg-core": "^6.5.2",
     "@fortawesome/free-solid-svg-icons": "^6.5.2",
     "@fortawesome/react-fontawesome": "^0.2.1",
-    "@material-ui/core": "^4.12.4",
-    "@material-ui/icons": "^4.11.3",
-    "@material-ui/lab": "^4.0.0-alpha.61",
-    "@material-ui/pickers": "^3.3.11",
     "@mui/icons-material": "^9.5.0",
     "@mui/material": "^9.5.0",
     "@mui/system": "^9.5.0",
@@ -44,7 +40,6 @@
     "@react-awesome-query-builder/bootstrap": "workspace:^",
     "@react-awesome-query-builder/core": "workspace:^",
     "@react-awesome-query-builder/fluent": "workspace:^",
-    "@react-awesome-query-builder/material": "workspace:^",
     "@react-awesome-query-builder/mui": "workspace:^",
     "@react-awesome-query-builder/sql": "workspace:^",
     "@react-awesome-query-builder/ui": "workspace:^",

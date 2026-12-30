@@ -17,8 +17,7 @@ import {
 import { AntdWidgets } from "@react-awesome-query-builder/antd";
 import moment from "moment";
 import ru_RU from "antd/es/locale/ru_RU";
-import { ruRU } from "@material-ui/core/locale";
-import { ruRU as muiRuRU } from "@mui/material/locale";
+import { ruRU } from "@mui/material/locale";
 import { skinToConfig } from "../../skins";
 
 const {
@@ -192,8 +191,7 @@ export default (skin: string) => {
     locale: {
       moment: "ru",
       antd: ru_RU,
-      material: ruRU,
-      mui: muiRuRU
+      mui: ruRU
     },
     valueLabel: "Value",
     valuePlaceholder: "Value",
@@ -238,13 +236,6 @@ export default (skin: string) => {
     ...localeSettings,
 
     theme: {
-      // material: {
-      //   palette: {
-      //     primary: {
-      //       main: "rgb(255, 51, 51)",
-      //     },
-      //   },
-      // },
       // mui: {
       //   palette: {
       //     primary: {

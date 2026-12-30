@@ -2,13 +2,13 @@
 
 [![npm](https://img.shields.io/npm/v/@react-awesome-query-builder/mui.svg)](https://www.npmjs.com/package/@react-awesome-query-builder/mui)
 
-This packages provides [MUI](https://mui.com/) widgets
+This package provides [MUI](https://mui.com/) widgets.
 
 ## Installation
 
-Peer dependencies that needs to be installed:
+For MUI v9 with X Date Pickers v9, install the UI libraries and Moment date adapter dependency.
 ```
-npm i @mui/material @emotion/react @emotion/styled @mui/icons-material @mui/x-date-pickers --save
+npm i @mui/material@^9 @mui/system@^9 @mui/icons-material@^9 @mui/x-date-pickers@^9 @emotion/react @emotion/styled moment
 ```
 
 Install:
