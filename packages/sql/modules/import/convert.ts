@@ -181,6 +181,10 @@ const canUseOperator = (opKey: string | undefined, field: RuleProperties["field"
   return !!fieldConfig?.operators?.includes(opKey);
 };
 
+const getUnsupportedOperatorError = (opKey: string, field: RuleProperties["field"]): string => (
+  `Operator ${opKey} is not supported for ${typeof field === "string" ? `field ${field}` : `function ${(field as FuncValue).func}`}`
+);
+
 const TYPES_WITHOUT_EMPTY_STRING = ["number", "date", "time", "datetime", "boolean"];
 
 // `COALESCE(field, '') = ''` can be represented only with operator `is_empty` (or reversed one).
@@ -203,7 +207,7 @@ const resolveEmptyOperator = (
   if (canUseOperator(reversedOp, field, config)) {
     return { opKey: reversedOp!, not: true };
   }
-  meta.errors.push(`Operator ${opKey} is not supported for field ${typeof field === "string" ? field : JSON.stringify(field)}`);
+  meta.errors.push(getUnsupportedOperatorError(opKey, field));
   return undefined;
 };
 
@@ -227,7 +231,36 @@ const validateOperand = (operand: ValueObj, properties: RuleProperties, config: 
   return undefined;
 };
 
+// `5 < num` is same as `num > 5`
+const MIRRORED_OPERATORS: Record<string, string> = {
+  "=": "=",
+  "<>": "<>",
+  "!=": "!=",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+};
+
+const isConstant = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta): boolean => {
+  // tip: function like `TO_DATE('2020-01-01', 'YYYY-MM-DD')` is converted to a value.
+  // Errors will be reported on converting
+  return !!logic?.valueType || !!logic?.func && !!convertValueFunc(logic, conv, config, {...meta, errors: [], warnings: []});
+};
+
+// Rule should have a field or function at LHS
+const moveConstantToRight = (logic: OutLogic, conv: Conv, config: Config, meta: Meta) => {
+  const [left, right, ...rest] = logic.children ?? [];
+  const mirroredOp = MIRRORED_OPERATORS[logic.operator!];
+  if (mirroredOp && !rest.length && isConstant(left, conv, config, meta) && right && !isConstant(right, conv, config, meta)) {
+    logic.operator = mirroredOp;
+    logic.children = [right, left];
+  }
+};
+
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
+  moveConstantToRight(logic, conv, config, meta);
+  const sqlOperator = logic.operator; // tip: can be changed by `sqlImport`
   let opKeys = conv.operators[logic.operator!];
   let opKey = opKeys?.[0];
   let convChildren;
@@ -290,6 +323,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   }
 
   const [left, ...right] = convChildren || [];
+  if (left?.valueSrc === "value") {
+    meta.errors.push(`Left side of operator ${sqlOperator ?? opKey} should be a field or function, but got ${String(left.value)}`);
+    return undefined;
+  }
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -319,7 +356,18 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = !logic.not;
   }
 
+  // tip: Unknown field is reported by validation
+  const hasFieldConfig = !!properties.field && !!Utils.ConfigUtils.getFieldConfig(config, properties.field);
+  if (hasFieldConfig && !canUseOperator(opKey, properties.field, config)) {
+    meta.errors.push(getUnsupportedOperatorError(opKey, properties.field));
+    return undefined;
+  }
+
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);
+  if ((opDef?.cardinality ?? 1) > 0 && right.some(v => v?.valueSrc === "value" && v.value === null && !v.valueError)) {
+    meta.errors.push("Can't compare with NULL, use IS NULL");
+    return undefined;
+  }
   // const opCardinality = opDef?.cardinality;
   const opValueTypes = opDef?.valueTypes;
   if (logic.not && config.settings.reverseOperatorsForNot && canUseOperator(opDef?.reversedOp, properties.field, config)) {

@@ -1507,7 +1507,8 @@ describe("query with ops", () => {
       // https://www.sqlite.org/quirks.html
       expect(load("str = \"zz\"", "Sqlite")).to.eql([["str", "equal", "zz"]]);
       expect(load("str LIKE \"%b%\"", "Sqlite")).to.eql([["str", "like", "b"]]);
-      expect(load("str IN (\"x\", 'y')", "Sqlite").length).to.equal(1);
+      const conf = { ...config, fields: { ...config.fields, color: { type: "select", fieldSettings: { listValues: ["x", "y"] } } } };
+      expect(load("color IN (\"x\", 'y')", "Sqlite", conf)).to.eql([["color", "select_any_in", ["x", "y"]]]);
       // names are case-insensitive
       expect(load("str = \"B\"", "Sqlite")).to.eql([["str", "equal", { field: "b" }]]);
     });
@@ -1597,6 +1598,83 @@ describe("query with ops", () => {
       expect(load("str = \"b\"", "MySQL", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
       expect(load("str = \"b\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
       expect(load("str = \"zz\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", "zz"]]);
+    });
+  });
+
+  describe("import of constants at the left side from SQL", () => {
+    const text = { type: "text" };
+    const config = {
+      ...BasicConfig,
+      fields: {
+        str: text,
+        num: { type: "number" },
+        num2: { type: "number" },
+        date: { type: "date" },
+        datetime: { type: "datetime" },
+        bool: { type: "boolean" },
+        color: { type: "select", fieldSettings: { listValues: ["red", "green"] } },
+      },
+      funcs: BasicFuncs,
+    };
+    const load = (sql, options) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, config, options);
+      const { fixedTree, fixedErrors } = tree ? Utils.sanitizeTree(tree, config) : {};
+      expect(fixedErrors ?? [], sql).to.eql([]);
+      return { errors, sql: fixedTree && Utils.sqlFormat(fixedTree, config) };
+    };
+
+    it("sides are swapped", () => {
+      for (const [sql, expected] of [
+        ["5 = num", "num = 5"],
+        ["5 <> num", "num <> 5"],
+        ["5 != num", "num <> 5"],
+        ["5 < num", "num > 5"],
+        ["5 <= num", "num >= 5"],
+        ["5 > num", "num < 5"],
+        ["5 >= num", "num <= 5"],
+        ["'x' = str", "str = 'x'"],
+        ["'red' = color", "color = 'red'"],
+        ["'red' <> color", "color <> 'red'"],
+        ["TRUE = bool", "bool = true"],
+        ["'x' = LOWER(str)", "LOWER(str) = 'x'"],
+        ["'2020-01-02' <= date", "date >= '2020-01-02'"],
+        ["TO_DATE('2020-01-02', 'YYYY-MM-DD') < datetime", "datetime > '2020-01-02 00:00:00.000'"],
+        ["'' = COALESCE(str, '')", "COALESCE(str, '') = ''"],
+        ["'' <> COALESCE(str, '')", "COALESCE(str, '') <> ''"],
+        ["NOT (5 < num)", "NOT (num > 5)"],
+        ["num = 1 AND 5 < num", "(num = 1 AND num > 5)"],
+        ["1 < num AND 5 > num2 OR 'x' = str", "((num > 1 AND num2 < 5) OR str = 'x')"],
+      ]) {
+        const res = load(sql);
+        expect(res.errors, sql).to.eql([]);
+        expect(res.sql, sql).to.equal(expected);
+      }
+    });
+
+    it("name and string in double quotes", () => {
+      expect(load("'x' = \"str\"", { database: "Sqlite" })).to.eql({ errors: [], sql: "str = 'x'" });
+      expect(load("\"x\" = \"str\"", { database: "Sqlite" })).to.eql({ errors: [], sql: "str = 'x'" });
+      expect(load("\"x\" = str", { database: "MySQL" })).to.eql({ errors: [], sql: "str = 'x'" });
+    });
+
+    it("condition that can't be used in a rule is reported", () => {
+      for (const [cond, error] of [
+        ["1 = 1", "Left side of operator = should be a field or function, but got 1"],
+        ["'a' <> 'b'", "Left side of operator <> should be a field or function, but got a"],
+        ["5 BETWEEN num AND num2", "Left side of operator BETWEEN should be a field or function, but got 5"],
+        ["'abc' LIKE '%b%'", "Left side of operator LIKE should be a field or function, but got abc"],
+        ["'abc' LIKE str", "Left side of operator LIKE should be a field or function, but got abc"],
+        ["'x' IN ('x', 'y')", "Left side of operator IN should be a field or function, but got x"],
+        ["5 IS NULL", "Left side of operator IS should be a field or function, but got 5"],
+        ["num = NULL", "Can't compare with NULL, use IS NULL"],
+        ["NULL <> num", "Can't compare with NULL, use IS NULL"],
+        ["str IN ('a', 'b')", "Operator select_any_in is not supported for field str"],
+        ["str > 'x'", "Operator greater is not supported for field str"],
+        ["'x' > str", "Operator less is not supported for field str"],
+        ["LOWER(str) > 'x'", "Operator greater is not supported for function LOWER"],
+      ]) {
+        expect(load(`num = 1 AND ${cond}`), cond).to.eql({ errors: [error], sql: "num = 1" });
+      }
     });
   });
 
