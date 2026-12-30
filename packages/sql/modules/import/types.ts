@@ -32,6 +32,17 @@ declare module "node-sql-parser" {
     operator: string;
     expr: Logic;
   }
+  // Name with several parts can be parsed as a chain of operators "." with names as operands
+  export type NameExpr = string | { value: unknown, type?: string } | { type: "binary_expr", operator: string, left: NameExpr, right: NameExpr };
+  // Not all fields are described in types of the parser
+  export interface ColumnRefExt {
+    db?: NameExpr | null;
+    schema?: NameExpr | null;
+    table?: NameExpr | null;
+    column: string | { expr: NameExpr, offset?: unknown[] } | { value: unknown, type?: string };
+    subFields?: NameExpr[]; // for BigQuery
+    array_index?: unknown[] | null;
+  }
   export type AnyExpr = BinaryExpr | ConjExpr | UnaryExpr | ExprList;
   export type Logic = AnyExpr | ExpressionValue;
 }
@@ -70,6 +81,7 @@ export interface OutLogic  {
   ternaryChildren?: [OutLogic | undefined, OutLogic][];
   field?: string;
   table?: string;
+  fieldParts?: string[]; // full name, eg. ["schema", "table", "field"] or ["table", "struct", "field"]
   value?: any;
   values?: any[]; // for expr_list
   valueType?: /* ValueExpr["type"] */ string;

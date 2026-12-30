@@ -5,7 +5,7 @@ import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
 import {
   // ext
-  ConjExpr, BinaryExpr, UnaryExpr, AnyExpr, Logic, BaseExpr,
+  ConjExpr, BinaryExpr, UnaryExpr, AnyExpr, Logic, BaseExpr, ColumnRefExt, NameExpr,
   // orig
   AST, Select, Function as SqlFunction, ExpressionValue, ExprList, LocationRange,
   ColumnRef, ValueExpr, Value, Case, Interval, Column,
@@ -341,13 +341,29 @@ const getIdentifier = (expr: string | { value: unknown }, { sqlDialect }: Meta):
   return sqlDialect === "BigQuery" ? Utils.ExportUtils.SqlString.unescapeStr(name, sqlDialect) : name;
 };
 
+const getNameParts = (expr: NameExpr | null | undefined, meta: Meta): string[] => {
+  if (expr === null || expr === undefined) {
+    return [];
+  }
+  if (typeof expr === "object" && "left" in expr) {
+    return [...getNameParts(expr.left, meta), ...getNameParts(expr.right, meta)];
+  }
+  return [getIdentifier(expr, meta)];
+};
+
 const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | undefined => {
   if (expr.type === "expr") {
     return undefined;
   }
   const parentheses = (expr as BaseExpr).parentheses;
-  const field = getIdentifier(typeof expr.column === "string" ? expr.column : expr.column.expr, meta);
-  const table = expr.table ? getIdentifier(expr.table, meta) : undefined;
+  const { db, schema, table: tableExpr, column, subFields, array_index } = expr as ColumnRefExt;
+  const columnExpr = typeof column === "object" && "expr" in column ? column.expr : column;
+  if (array_index?.length || typeof column === "object" && "offset" in column && column.offset?.length) {
+    meta.errors.push("Index of array is not supported");
+    return undefined;
+  }
+  const fieldParts = [db, schema, tableExpr, columnExpr, ...(subFields ?? [])].flatMap(e => getNameParts(e, meta));
+  const [table, field] = [undefined, ...fieldParts].slice(-2) as [string | undefined, string];
 
   if (field === "") {
     // fix for empty string
@@ -360,6 +376,7 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
       parentheses,
       field,
       table,
+      fieldParts,
     };
   }
 };
@@ -387,14 +404,14 @@ const flatizeTernary = (children: OutLogic[], meta: Meta) => {
 };
 
 const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | undefined => {
-  // tip: for BigQuery parser puts name of function to `schema`
-  const nameExpr = expr.name.name[0] ?? expr.name.schema;
-  const nameType = nameExpr?.type as string;
-  const firstName = nameExpr && getIdentifier(nameExpr, meta);
-  // tip: in other databases quoted name can't be used to call a built-in function, or is case-sensitive.
-  // Quoted name after a schema is a name of user function
-  const isQuotedBigQueryFunc = meta.sqlDialect === "BigQuery" && nameType === "backticks_quote_string"
-    && !(expr.name.name[0] && expr.name.schema);
+  const { schema, name } = expr.name as { schema?: ValueExpr | null, name?: ValueExpr | ValueExpr[] };
+  // tip: for BigQuery parser puts name of function without schema to `schema`. For Trino `name` can be not an array
+  const nameExprs = [schema, ...(Array.isArray(name) ? name : [name])].filter(e => !!e) as ValueExpr[];
+  // tip: function with a schema is not a built-in function, even if it has the same name
+  const funcName = nameExprs.map(e => getIdentifier(e, meta)).join(".");
+  const nameType = nameExprs[nameExprs.length - 1]?.type as string;
+  // tip: in other databases quoted name can't be used to call a built-in function, or is case-sensitive
+  const isQuotedBigQueryFunc = meta.sqlDialect === "BigQuery" && nameType === "backticks_quote_string";
   const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {
@@ -408,7 +425,7 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
   };
   let ret: OutLogic | undefined;
 
-  if (nameType === "default" && firstName === "NOT") {
+  if (nameType === "default" && funcName === "NOT") {
     if (expr.args?.value.length === 1) {
       ret = getArgs()?.[0];
       if (!ret) {
@@ -423,13 +440,13 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
       meta.errors.push(`Unexpected args for func NOT: ${JSON.stringify(expr.args?.value)}`);
     }
   } else if (nameType === "default" || isQuotedBigQueryFunc) {
-    const flatizeArgs = firstName === "IF";
+    const flatizeArgs = funcName === "IF";
     const args = getArgs();
     if (!args) {
       return undefined;
     }
     ret = {
-      func: firstName,
+      func: funcName,
       children: args,
       not: not,
     };
