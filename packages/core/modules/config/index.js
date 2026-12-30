@@ -199,10 +199,12 @@ const operators = {
           } else if (anyStart) {
             right.value = this.utils.SqlString.unescapeLike(pattern.substring(1), sqlDialect);
             sqlObj.operator = "ends_with";
+            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
             return sqlObj;
           } else if (anyEnd) {
             right.value = this.utils.SqlString.unescapeLike(pattern.substring(0, pattern.length - 1), sqlDialect);
             sqlObj.operator = "starts_with";
+            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
             return sqlObj;
           }
         }

@@ -38,8 +38,10 @@ export const convertToTree = (
     res = groupToMaybeRuleGroup(res, config);
   }
 
-  if (returnGroup && res && res.type != "group" && res.type != "switch_group") {
-    res = wrapInDefaultConj(res, config, logic.not);
+  // tip: rule can't have `not`, so should be wrapped in group. Groups already have own `not`
+  const needWrapWithNot = res?.type === "rule" && !!logic.not;
+  if (res && (needWrapWithNot || returnGroup && res.type != "group" && res.type != "switch_group")) {
+    res = wrapInDefaultConj(res as JsonAnyRule, config, needWrapWithNot);
   }
 
   return res;
@@ -230,6 +232,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);
   // const opCardinality = opDef?.cardinality;
   const opValueTypes = opDef?.valueTypes;
+  if (logic.not && opDef?.reversedOp && config.settings.reverseOperatorsForNot) {
+    properties.operator = opDef.reversedOp;
+    logic.not = false;
+  }
 
   right.forEach((v, i) => {
     if (v) {
