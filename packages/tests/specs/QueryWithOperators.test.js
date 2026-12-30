@@ -1375,6 +1375,51 @@ describe("query with ops", () => {
       expect(load("db.dbo.tbl.col = 'x'", config, "TransactSQL")).to.equal("tbl.col = 'x'");
     });
 
+    describe("schema is omitted only until the longest matching path or a known field", () => {
+      const tableB = struct({ b: { ...text, tableName: "s" } }); // tableName is legacy
+      for (const [title, fields, expected] of [
+        // [name of field in SQL, expected field]
+        ["longer path has priority over tableName", { t: struct({ s: struct({ b: text }) }), other: tableB }, {
+          "db.t.s.b": "t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "other.b",
+          "s.b": "other.b",
+        }],
+        ["longer path has priority over shorter one", { t: struct({ s: struct({ b: text }) }), s: struct({ b: text }) }, {
+          "db.t.s.b": "t.s.b",
+          "db.s.b": "s.b",
+          "db.dbo.s.b": "s.b",
+        }],
+        ["unknown subfield of a known field is not mixed up with a shorter path", { t: struct({ a: text }), s: struct({ b: text }) }, {
+          "db.t.s.b": "db.t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "s.b",
+        }],
+        ["unknown subfield of a known field is not mixed up with tableName", { t: struct({ a: text }), other: tableB }, {
+          "db.t.s.b": "db.t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "other.b",
+          "db.dbo.s.b": "other.b",
+        }],
+        ["shorter path has priority over tableName", { s: struct({ b: text }), other: tableB }, {
+          "db.dbo.s.b": "s.b",
+          "db.s.b": "s.b",
+          "s.b": "s.b",
+        }],
+      ]) {
+        it(title, () => {
+          for (const sqlName in expected) {
+            const has4Parts = sqlName.split(".").length === 4;
+            for (const database of ["BigQuery", "Postgresql", "TransactSQL", "NoQL", "Athena", "Trino", "Redshift", ...(has4Parts ? [] : ["MySQL", "Snowflake"])]) {
+              const { tree, errors } = SqlUtils.loadFromSql(`${sqlName} = 'x'`, getConfig(fields), { database });
+              expect(errors, sqlName).to.eql([]);
+              expect(Utils.getTree(tree).children1[0].properties.field, `${database}: ${sqlName}`).to.equal(expected[sqlName]);
+            }
+          }
+        });
+      }
+    });
+
     it("index of array is not ignored", () => {
       for (const [sql, databases] of [
         ["str[0] = 'x'", ["BigQuery", "Postgresql", "Snowflake", "Trino"]],

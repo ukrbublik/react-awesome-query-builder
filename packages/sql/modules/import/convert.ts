@@ -338,28 +338,33 @@ const resolveField = (logic: OutLogic, config: Config): string => {
   const { fieldSeparator } = config.settings;
   const fieldParts = logic.fieldParts ?? [logic.table, logic.field].filter(v => !!v) as string[];
   const hasConfig = (field: string) => !!Utils.ConfigUtils.getFieldConfig(config, field);
-  const field = fieldParts.join(fieldSeparator);
-  if (hasConfig(field)) {
-    return field;
+  const fullName = fieldParts.join(fieldSeparator);
+
+  // Name can start with a database and a schema, which are not used in config.
+  // So remove them one by one until the name is found in config, but keep the table
+  let parts = fieldParts;
+  while (parts.length) {
+    const field = parts.join(fieldSeparator);
+    if (hasConfig(field)) {
+      return field;
+    }
+    if (parts.length <= 2) {
+      break;
+    }
+    if (hasConfig(parts[0])) {
+      // it's not a schema, but a known field without such subfield
+      return fullName;
+    }
+    parts = parts.slice(1);
   }
-  // Name can start with a database and a schema, which are not used in config
-  const canOmitSchema = fieldParts.length > 2 && !hasConfig(fieldParts[0]);
-  if (fieldParts.length <= 2 || canOmitSchema) {
-    for (const [fieldPath, fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
-      if (fieldConfig.tableName === logic.table && fieldKey === logic.field) {
-        return fieldPath;
-      }
+
+  // legacy
+  for (const [fieldPath, fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
+    if (fieldConfig.tableName === logic.table && fieldKey === logic.field) {
+      return fieldPath;
     }
   }
-  if (canOmitSchema) {
-    for (let i = 1; i < fieldParts.length - 1; i++) {
-      const fieldWithoutSchema = fieldParts.slice(i).join(fieldSeparator);
-      if (hasConfig(fieldWithoutSchema)) {
-        return fieldWithoutSchema;
-      }
-    }
-  }
-  return field;
+  return fullName;
 };
 
 const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {
