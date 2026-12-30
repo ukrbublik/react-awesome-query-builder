@@ -195,10 +195,12 @@ const operators = {
           } else if (right?.value.startsWith("%")) {
             right.value = this.utils.SqlString.unescapeLike(right.value.substring(1), sqlDialect);
             sqlObj.operator = "ends_with";
+            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
             return sqlObj;
           } else if (right?.value.endsWith("%")) {
             right.value = this.utils.SqlString.unescapeLike(right.value.substring(0, right.value.length - 1), sqlDialect);
             sqlObj.operator = "starts_with";
+            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
             return sqlObj;
           }
         }

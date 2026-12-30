@@ -491,6 +491,37 @@ describe("query with ops", () => {
     });
   });
 
+  describe("NOT in SQL", () => {
+    // [sql, expected sql, expected sql if `reverseOperatorsForNot` is true]
+    const cases = [
+      ["str NOT LIKE 'abc%'", "NOT (str LIKE 'abc%')"],
+      ["str NOT LIKE '%abc'", "NOT (str LIKE '%abc')"],
+      ["str NOT LIKE '%abc%'", "str NOT LIKE '%abc%'"],
+      ["NOT (str LIKE 'abc%')", "NOT (str LIKE 'abc%')"],
+      ["NOT (str NOT LIKE 'abc%')", "str LIKE 'abc%'"],
+      ["num = 1 AND str NOT LIKE 'abc%'", "(num = 1 AND NOT (str LIKE 'abc%'))"],
+      ["num = 1 AND NOT (str LIKE 'abc%')", "(num = 1 AND NOT (str LIKE 'abc%'))"],
+      ["num = 1 AND NOT (str NOT LIKE 'abc%')", "(num = 1 AND str LIKE 'abc%')"],
+      ["NOT (num = 2)", "NOT (num = 2)", "num <> 2"],
+      ["num = 1 AND NOT (num = 2)", "(num = 1 AND NOT (num = 2))", "(num = 1 AND num <> 2)"],
+      ["num = 1 AND NOT (str LIKE '%abc%')", "(num = 1 AND NOT (str LIKE '%abc%'))", "(num = 1 AND str NOT LIKE '%abc%')"],
+      ["num = 1 AND NOT (num = 2 OR str = 'a')", "(num = 1 AND NOT (num = 2 OR str = 'a'))"],
+    ];
+    for (const [sql, expected, expectedReversed] of cases) {
+      describe(sql, () => {
+        export_checks([configs.with_all_types], sql, "SQL", { sql: expected });
+      });
+      describe(`${sql} with reverseOperatorsForNot`, () => {
+        export_checks([configs.with_all_types, configs.with_reverse_operators], sql, "SQL", { sql: expectedReversed ?? expected });
+      });
+    }
+
+    describe("group of fields", () => {
+      const sql = "NOT (results.slider = 22 AND results.stock = true)";
+      export_checks([configs.with_struct_and_group], sql, "SQL", { sql });
+    });
+  });
+
   describe("LIKE escape", () => {
     export_checks([configs.with_all_types], "str LIKE '%h\\%\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\%\\_h%'",
