@@ -57,6 +57,9 @@ export interface Conv {
 // Databases with own rules for escape sequences in string literals. Can be used only for import
 export type StringDialect = SqlDialect | "Snowflake" | "Hive" | "Redshift";
 
+// How to treat "abc": as a name, as a string, or as a name if there is such column (otherwise as a string)
+export type DoubleQuotes = "name" | "string" | "nameOrString";
+
 export interface Meta {
   // out meta
   errors: string[];
@@ -67,6 +70,8 @@ export interface Meta {
   sqlDialect?: StringDialect; // defines how string literals are escaped
   noLikeEscape?: boolean; // true if there is no default escape char for LIKE
   hasLikeBrackets?: boolean; // true if LIKE supports [abc], [^abc]
+  doubleQuotes?: DoubleQuotes;
+  findColumn?: (name: string) => string | undefined; // returns path to the field in config
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;

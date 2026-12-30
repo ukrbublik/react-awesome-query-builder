@@ -1448,6 +1448,91 @@ describe("query with ops", () => {
     });
   });
 
+  describe("import of names in double quotes from SQL", () => {
+    const text = { type: "text" };
+    const config = {
+      ...BasicConfig,
+      fields: {
+        str: text,
+        b: text,
+        "c\"d": text,
+        "e\\n": text,
+        num: { type: "number" },
+        num2: { type: "number" },
+        t: { type: "!struct", subfields: { b: text, onlyInTable: text } },
+      },
+      funcs: BasicFuncs,
+    };
+    const withDialect = (sqlDialect) => configs.with_sql_dialect(sqlDialect)(config);
+    const load = (sql, database, conf = config) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, conf, { database });
+      expect(errors, sql).to.eql([]);
+      return Utils.getTree(tree).children1.map(({ properties: { field, fieldSrc, operator, value, valueSrc } }) => (
+        [fieldSrc === "func" ? field.args.str.value : field, operator, ...value.map((v, i) => (
+          valueSrc[i] === "field" ? { field: v } : valueSrc[i] === "func" ? { func: v.func, args: v.args } : v ?? null
+        ))]
+      ));
+    };
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql", "Redshift"]) {
+      it(`${database}: name of a column`, () => {
+        for (const [sql, expected] of [
+          ["str = \"b\"", ["str", "equal", { field: "b" }]],
+          ["\"b\" = 'x'", ["b", "equal", "x"]],
+          ["\"b\" = \"str\"", ["b", "equal", { field: "str" }]],
+          ["LOWER(\"b\") = 'x'", ["b", "equal", "x"]],
+          ["\"b\" LIKE '%x%'", ["b", "like", "x"]],
+          ["\"b\" IS NULL", ["b", "is_null", null]],
+          ["COALESCE(\"b\", '') = ''", ["b", "is_empty"]],
+          ["num BETWEEN \"num2\" AND 5", ["num", "between", { field: "num2" }, 5]],
+          ["\"onlyInTable\" = 'x'", ["t.onlyInTable", "equal", "x"]],
+          ["str = \"\"", ["str", "equal", ""]],
+          ["str = 'b'", ["str", "equal", "b"]],
+        ]) {
+          expect(load(sql, database), sql).to.eql([expected]);
+        }
+      });
+    }
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino"]) {
+      it(`${database}: special chars in a name`, () => {
+        if (database !== "Trino") { // not supported by parser
+          expect(load("\"c\"\"d\" = 'x'", database)).to.eql([["c\"d", "equal", "x"]]);
+        }
+        expect(load("\"e\\n\" = 'x'", database)).to.eql([["e\\n", "equal", "x"]]);
+      });
+    }
+
+    it("Sqlite: string is used if there is no such column", () => {
+      // https://www.sqlite.org/quirks.html
+      expect(load("str = \"zz\"", "Sqlite")).to.eql([["str", "equal", "zz"]]);
+      expect(load("str LIKE \"%b%\"", "Sqlite")).to.eql([["str", "like", "b"]]);
+      expect(load("str IN (\"x\", 'y')", "Sqlite").length).to.equal(1);
+      // names are case-insensitive
+      expect(load("str = \"B\"", "Sqlite")).to.eql([["str", "equal", { field: "b" }]]);
+    });
+
+    it("unknown name is not a string for other databases", () => {
+      for (const database of ["TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql"]) {
+        expect(load("str = \"zz\"", database)).to.eql([["str", "equal", { field: "zz" }]]);
+      }
+    });
+
+    it("it's a string for MySQL, Hive and BigQuery", () => {
+      for (const database of ["MySQL", "MariaDB", "Hive", "BigQuery"]) {
+        expect(load("str = \"b\"", database)).to.eql([["str", "equal", "b"]]);
+      }
+    });
+
+    it("sqlDialect has priority over database", () => {
+      expect(load("str = \"b\"", "Sqlite", withDialect("MySQL"))).to.eql([["str", "equal", "b"]]);
+      expect(load("str = \"b\"", "TransactSQL", withDialect("BigQuery"))).to.eql([["str", "equal", "b"]]);
+      expect(load("str = \"b\"", "MySQL", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
+      expect(load("str = \"b\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
+      expect(load("str = \"zz\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", "zz"]]);
+    });
+  });
+
   describe("import of unsupported SQL expressions", () => {
     const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
     const getRule = (sql, options) => {

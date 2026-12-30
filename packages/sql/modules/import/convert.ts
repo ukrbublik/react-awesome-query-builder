@@ -367,6 +367,22 @@ const resolveField = (logic: OutLogic, config: Config): string => {
   return fullName;
 };
 
+// Finds a field by name of a column. Names are case-insensitive, like in SQLite
+export const findColumn = (name: string, config: Config): string | undefined => {
+  let found: string | undefined;
+  let foundPriority = 0;
+  for (const [fieldPath, _fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
+    if (fieldKey.toLowerCase() === name.toLowerCase()) {
+      const priority = 1 + (fieldPath === fieldKey ? 1 : 0) + (fieldKey === name ? 2 : 0);
+      if (priority > foundPriority) {
+        found = fieldPath;
+        foundPriority = priority;
+      }
+    }
+  }
+  return found;
+};
+
 const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {
   if (logic?.valueType) {
     const sqlType = logic?.valueType;

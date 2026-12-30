@@ -320,6 +320,18 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
   const {type} = expr as ValueExpr;
+  const { doubleQuotes } = meta;
+  if (type as string === "double_quote_string" && expr.value !== "" && doubleQuotes && doubleQuotes !== "string") {
+    const name = getIdentifier(expr as ValueExpr, meta).replace(/""/g, "\"");
+    const column = doubleQuotes === "nameOrString" ? meta.findColumn?.(name) : name;
+    return column ? {
+      field: column,
+      fieldParts: [column],
+    } : {
+      valueType: "single_quote_string",
+      value: name,
+    };
+  }
   const value = getExprValue(expr as ValueExpr, meta, not);
   if (type as string === "default") {
     // eg. E'abc' in PostgreSQL

@@ -6,10 +6,10 @@ import {
 import {
   Parser as NodeSqlParser, Option as SqlParseOption, AST,
 } from "node-sql-parser";
-import type { Meta, OutSelect, StringDialect } from "./types";
+import type { DoubleQuotes, Meta, OutSelect, StringDialect } from "./types";
 import { processAst } from "./ast";
 import { buildConv } from "./conv";
-import { convertToTree } from "./convert";
+import { convertToTree, findColumn } from "./convert";
 
 const logger = Utils.OtherUtils.logger;
 
@@ -38,6 +38,23 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
     noLikeEscape: DATABASES_WITHOUT_LIKE_ESCAPE.includes(database),
     hasLikeBrackets: database === "transactsql",
   };
+};
+
+// Values of option `database` where names are in double quotes.
+// Tip: for "postgresql" and "redshift" parser returns names
+const DATABASES_WITH_DOUBLE_QUOTED_NAMES = ["transactsql", "snowflake", "db2", "athena", "trino"];
+
+const getDoubleQuotes = (config: Config, options?: SqlParseOption): DoubleQuotes => {
+  const { sqlDialect } = config.settings;
+  const database = options?.database?.toLowerCase();
+  if (sqlDialect === "MySQL" || sqlDialect === "BigQuery") {
+    return "string";
+  }
+  if (database === "sqlite") {
+    // https://www.sqlite.org/quirks.html#double_quoted_string_literals_are_accepted
+    return "nameOrString";
+  }
+  return sqlDialect === "PostgreSQL" || DATABASES_WITH_DOUBLE_QUOTED_NAMES.includes(database!) ? "name" : "string";
 };
 
 // Comments, quoted names, strings
@@ -83,12 +100,14 @@ const hideEscapeSequences = (sqlStr: string, sqlDialect: Meta["sqlDialect"]): st
 export const loadFromSql = (
   sqlStr: string, config: Config, options?: SqlParseOption
 ): {tree: ImmutableTree | undefined, errors: string[], warnings: string[]} => {
+  const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const meta: Meta = {
     errors: [], // mutable
     warnings: [], // mutable
     ...getStringSyntax(config, options),
+    doubleQuotes: getDoubleQuotes(config, options),
+    findColumn: (name) => findColumn(name, extendedConfig),
   };
-  const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const conv = buildConv(extendedConfig, meta);
   let jsTree: JsonTree | undefined;
   let sqlAst: AST | undefined;
