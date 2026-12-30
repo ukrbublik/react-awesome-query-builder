@@ -16,16 +16,18 @@ export const processAst = (sqlAst: AST, meta: Meta): OutSelect => {
     meta.errors.push(`Expected SELECT, but got ${sqlAst.type}`);
   }
   const select = sqlAst as Select;
-  const pWhere = processLogic(select.where, meta);
+  if (select.where) {
+    // tip: Expressions in SELECT are not conditions, so should not be used instead of WHERE, even if it can't be processed
+    return {
+      where: processLogic(select.where, meta),
+    };
+  }
   const selectExpr = ((select.columns ?? []) as Column[]).find(c => c.type === "expr");
-  const pSelectExpr = processLogic(selectExpr?.expr as Logic, meta);
-  const hasLogic = select.where || selectExpr?.expr;
-  if (!hasLogic) {
+  if (!selectExpr?.expr) {
     meta.errors.push("No logic found in WHERE/SELECT");
   }
   return {
-    where: pWhere,
-    select: pSelectExpr,
+    select: processLogic(selectExpr?.expr as Logic, meta),
   };
 };
 
@@ -33,6 +35,7 @@ const processLogic = (logic: Logic | null | undefined, meta: Meta, not = false):
   if (!logic) {
     return undefined;
   }
+  const errorsCnt = meta.errors.length;
   let ret: OutLogic | undefined;
   if (logic.type === "function") {
     ret = processFunc(logic as SqlFunction, meta, not);
@@ -66,7 +69,16 @@ const processLogic = (logic: Logic | null | undefined, meta: Meta, not = false):
     // todo: aggr_func (like COUNT)
     meta.errors.push(`Unexpected logic type ${logic.type}`);
   }
+  if (!ret && meta.errors.length === errorsCnt) {
+    meta.errors.push(`Can't process logic of type ${logic.type}`);
+  }
   return ret;
+};
+
+// Expression without one of operands would have a different meaning, so returns undefined if any can't be processed
+const processOperands = (operands: Logic[], meta: Meta): OutLogic[] | undefined => {
+  const res = operands.map(o => processLogic(o, meta));
+  return res.every(o => !!o) ? res as OutLogic[] : undefined;
 };
 
 const processConj = (expr: ConjExpr, meta: Meta, not = false): OutLogic | undefined => {
@@ -114,10 +126,10 @@ const processCase = (expr: Case, meta: Meta, not = false): OutLogic | undefined 
 const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | undefined => {
   const parentheses = expr.parentheses;
   const operator = expr.operator;
-  let children = [
-    processLogic(expr.left, meta),
-    processLogic(expr.right, meta),
-  ].filter(c => !!c) as OutLogic[];
+  let children = processOperands([expr.left, expr.right], meta);
+  if (!children) {
+    return undefined;
+  }
   if (operator === "BETWEEN" || operator === "NOT BETWEEN") {
     // flatize BETWEEN
     children = [
@@ -148,9 +160,10 @@ const getExprStringValue = (expr: ValueExpr, meta: Meta, not = false): string =>
 };
 
 const processExprList = (expr: ExprList, meta: Meta, not = false): OutLogic | undefined => {
-  const children = expr.value
-    .map(ev => processLogic(ev, meta, false))
-    .filter(ev => !!ev) as OutLogic[];
+  const children = processOperands(expr.value, meta);
+  if (!children) {
+    return undefined;
+  }
   const valueTypes = children.map(ch => ch.valueType).filter(ev => !!ev);
   const uniqValueTypes = Array.from(new Set(valueTypes));
   const oneValueType = valueTypes.length === children.length && uniqValueTypes.length === 1 ? uniqValueTypes[0] : undefined;
@@ -211,6 +224,10 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
 
 const flatizeTernary = (children: OutLogic[], meta: Meta) => {
   const flat: [OutLogic | undefined, OutLogic][] = [];
+  if (children.length !== 3) {
+    meta.errors.push(`Function IF should have 3 arguments, but got ${children.length}`);
+    return undefined;
+  }
   function _processTernaryChildren(tern: OutLogic[]) {
     const [cond, if_val, else_val] = tern;
     if (if_val.func === "IF") {
@@ -228,16 +245,17 @@ const flatizeTernary = (children: OutLogic[], meta: Meta) => {
 };
 
 const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | undefined => {
-  const nameType = expr.name.name[0].type as string;
-  const firstName = expr.name.name[0].value;
-  const getArgs = (useNot: boolean): OutLogic[] => {
+  // tip: for BigQuery parser puts name of function to `schema`
+  const nameExpr = expr.name.name[0] ?? expr.name.schema;
+  const nameType = nameExpr?.type as string;
+  const firstName = nameExpr?.value;
+  const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {
-        return expr.args.value
-          .map(arg => processLogic(arg, meta, useNot ? not : undefined))
-          .filter(a => !!a) as OutLogic[];
+        return processOperands(expr.args.value, meta);
       } else {
         meta.errors.push(`Unexpected args type for func (${JSON.stringify(expr.name.name)}): ${JSON.stringify(expr.args.type)}`);
+        return undefined;
       }
     }
     return [];
@@ -246,8 +264,10 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
 
   if (nameType === "default" && firstName === "NOT") {
     if (expr.args?.value.length === 1) {
-      const args = getArgs(false);
-      ret = args[0];
+      ret = getArgs()?.[0];
+      if (!ret) {
+        return undefined;
+      }
       // ret.parentheses = true;
       ret.not = !ret.not;
       if (not) {
@@ -256,13 +276,12 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     } else {
       meta.errors.push(`Unexpected args for func NOT: ${JSON.stringify(expr.args?.value)}`);
     }
-  } else if (nameType === "default" && firstName === "IFNULL") {
-    const args = getArgs(true);
-    // const defaultValue = args[1].value;
-    ret = args[0];
   } else if (nameType === "default") {
     const flatizeArgs = firstName === "IF";
-    const args = getArgs(false);
+    const args = getArgs();
+    if (!args) {
+      return undefined;
+    }
     ret = {
       func: firstName,
       children: args,
@@ -270,6 +289,9 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     };
     if (flatizeArgs) {
       ret.ternaryChildren = flatizeTernary(args, meta);
+      if (!ret.ternaryChildren) {
+        return undefined;
+      }
     }
     return ret;
   } else {
