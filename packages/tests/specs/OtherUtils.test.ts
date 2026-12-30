@@ -316,4 +316,12 @@ describe("OtherUtils", () => {
       expect(byText.values).to.eql([{ value: 3, title: "Three" }]);
     });
   });
+
+  describe("searchListValue()", () => {
+    it("checks numeric titles when deciding whether to offer a custom value", () => {
+      const listValues = [{ value: "sku", title: 25 }] as unknown as ListItems;
+      expect(Utils.ListUtils.searchListValue("2", listValues)).to.eql(listValues[0]);
+      expect(Utils.ListUtils.searchListValue("custom", listValues)).to.be.undefined;
+    });
+  });
 });
