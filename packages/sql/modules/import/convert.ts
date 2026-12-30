@@ -9,6 +9,8 @@ import {
   FuncValue,
   Field,
   JsonRuleGroup,
+  ValidationError,
+  JsonTree,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -108,6 +110,11 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
     valueType: [convVal.valueType! as string],
     field: "!case_value",
   };
+  const error = validateCaseValue(valProperties, meta);
+  if (error) {
+    meta.errors.push(error);
+    return undefined;
+  }
   return valProperties;
 };
 
@@ -207,24 +214,75 @@ const resolveEmptyOperator = (
   return undefined;
 };
 
-// Validation would silently remove a rule with a field or function that can't be used as a value of the operator.
-// Returns text of an error
-const validateOperand = (operand: ValueObj, properties: RuleProperties, config: Config): string | undefined => {
-  const { field, operator } = properties;
-  const { value, valueType, valueSrc } = operand;
-  if (valueSrc === "value" || !field || !Utils.ConfigUtils.getFieldConfig(config, field)) {
+// Validation of invalid value of function's argument removes it, so the function is not valid anymore, or is called with a default value
+const isArgRemoved = ({ key, args }: ValidationError): boolean => {
+  const argErrors = key === "INVALID_FUNC_ARG_VALUE" ? args?.argErrors as ValidationError[] : [];
+  return argErrors.some(e => !e.fixed || isArgRemoved(e));
+};
+
+// tip: if there is a function at LHS, use its name in the text
+const getValidationErrorText = ({ key, args }: ValidationError): string => {
+  const shortArgs = Object.fromEntries(Object.entries(args ?? {}).map(([k, arg]) => {
+    const funcKey = ["field", "leftField"].includes(k) ? arg?.get?.("func") as string : undefined;
+    return [k, funcKey ? `${funcKey}()` : arg];
+  }));
+  return Utils.Validation.translateValidation(key, args ? shortArgs : args);
+};
+
+const GENERAL_VALIDATION_ERRORS = ["EMPTY_QUERY", "EMPTY_CASE", "INCOMPLETE_LHS", "INCOMPLETE_RHS", "INVALID_VALUE_SRC"];
+
+// Returns undefined if validation doesn't remove the item, otherwise returns errors that explain the reason (can be empty)
+const getRemovalErrors = (
+  tree: JsonTree, isKept: (fixedItem: JsonRule | JsonCaseGroup) => boolean, meta: Meta
+): string[] | undefined => {
+  const { fixedTree, allErrors } = Utils.Validation.sanitizeTree(Utils.Import.loadTree(tree), meta.validationConfig!, {
+    forceFix: true, translateErrors: false, includeItemsPositions: false, includeStringifiedItems: false,
+  });
+  const errors = allErrors.flatMap(item => item.errors);
+  const fixedItem = Utils.getTree(fixedTree).children1?.[0] as JsonRule | JsonCaseGroup | undefined;
+  if (fixedItem && isKept(fixedItem) && !errors.some(isArgRemoved)) {
     return undefined;
   }
-  if (valueSrc === "field") {
-    const [_value, errors] = Utils.Validation.validateValue(config, field, field, operator!, value, valueType, valueSrc);
-    if (errors?.length) {
-      return Utils.Validation.translateValidation(errors[0]);
-    }
+  return errors.filter(({ key }) => !GENERAL_VALIDATION_ERRORS.includes(key)).map(getValidationErrorText);
+};
+
+const isFieldOrFunc = (valueSrc?: ValueSource | null): boolean => valueSrc === "field" || valueSrc === "func";
+
+// Validation would silently remove a rule with a field or function that can't be used in it.
+// Returns text of an error
+const validateRuleOperands = (rule: JsonRule, meta: Meta): string | undefined => {
+  const config = meta.validationConfig!;
+  const { field, fieldSrc, operator, value, valueSrc } = rule.properties as RuleProperties;
+  // tip: unknown field at LHS is not checked here
+  const hasFieldConfig = !!field && !!Utils.ConfigUtils.getFieldConfig(config, field);
+  if (!hasFieldConfig || fieldSrc !== "func" && !valueSrc?.some(isFieldOrFunc)) {
+    return undefined;
   }
-  if (!Utils.ConfigUtils.getValueSourcesForFieldOp(config, field, operator!).includes(valueSrc as ValueSource)) {
-    return `Operator "${operator}" doesn't support ${valueSrc === "field" ? `field ${value}` : "function"} as a value`;
+  const errors = getRemovalErrors({ type: "group", children1: [rule] }, () => true, meta);
+  if (!errors || errors.length) {
+    return errors?.[0];
   }
-  return undefined;
+  const valueSources = Utils.ConfigUtils.getValueSourcesForFieldOp(config, field, operator!);
+  const badInd = valueSrc?.findIndex(src => src && !valueSources.includes(src)) ?? -1;
+  const descr = badInd === -1 ? "these values" : valueSrc![badInd] === "field" ? `field ${value[badInd]} as a value` : "function as a value";
+  return `Operator "${operator}" doesn't support ${descr}`;
+};
+
+// Same for a value of a case
+const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
+  const [valueSrc] = properties.valueSrc ?? [];
+  if (!isFieldOrFunc(valueSrc)) {
+    return undefined;
+  }
+  const errors = getRemovalErrors(
+    { type: "switch_group", children1: [{ type: "case_group", properties }] },
+    fixedCase => (fixedCase.properties?.value?.[0] ?? null) !== null,
+    meta
+  );
+  if (!errors || errors.length) {
+    return errors?.[0];
+  }
+  return `${valueSrc === "field" ? `Field ${properties.value?.[0]}` : "Function"} can't be used as a value of CASE`;
 };
 
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
@@ -327,7 +385,6 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = false;
   }
 
-  const operandErrors: string[] = [];
   right.forEach((v, i) => {
     if (v) {
       properties.valueSrc![i] = v?.valueSrc as ValueSource;
@@ -342,10 +399,6 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (valueType && v?.valueSrc === "value") {
         finalVal = checkSimpleValueType(finalVal, valueType);
       }
-      const error = validateOperand({ ...v, valueType } as ValueObj, properties, config);
-      if (error) {
-        operandErrors.push(error);
-      }
       properties.valueType![i] = valueType;
       properties.value[i] = finalVal;
       if (v?.valueError) {
@@ -353,14 +406,16 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       }
     }
   });
-  if (operandErrors.length) {
-    meta.errors.push(...operandErrors);
-    return undefined;
-  }
-  return {
+  const rule: JsonRule = {
     type: "rule",
     properties,
   };
+  const error = validateRuleOperands(rule, meta);
+  if (error) {
+    meta.errors.push(error);
+    return undefined;
+  }
+  return rule;
 };
 
 const resolveField = (logic: OutLogic, config: Config): string => {

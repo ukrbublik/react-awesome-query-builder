@@ -1,4 +1,4 @@
-import { Func, FuncValue, RuleValue, SimpleValue, SqlDialect, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
+import { Config, Func, FuncValue, RuleValue, SimpleValue, SqlDialect, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
 import type {
   ExpressionValue, ExprList, LocationRange, ValueExpr,
 } from "node-sql-parser";
@@ -72,6 +72,7 @@ export interface Meta {
   hasLikeBrackets?: boolean; // true if LIKE supports [abc], [^abc]
   doubleQuotes?: DoubleQuotes;
   findColumn?: (name: string) => string | undefined; // returns path to the field in config
+  validationConfig?: Config;
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;

@@ -517,10 +517,6 @@ interface Validation {
   isValidTree(tree: ImmutableTree, config: Config): boolean;
   getTreeBadFields(tree: ImmutableTree, config: Config): Array<FieldPath>;
 
-  validateValue(
-    config: Config, leftField: AnyFieldValue | null, field: AnyFieldValue | null, operator: string | null,
-    value: any, valueType?: string | null, valueSrc?: ValueSource | null
-  ): [fixedValue: any, errors: ValidationError[] | undefined];
   translateValidation(tr: Translatable): string;
   translateValidation(key: Translatable["key"], args?: Translatable["args"]): string;
 

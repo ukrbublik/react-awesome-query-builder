@@ -1527,7 +1527,12 @@ describe("query with ops", () => {
     // Rest of conditions should be kept, and there should be exactly one error
     const expectError = (cond, error, database, conf = config) => {
       const { tree, errors } = SqlUtils.loadFromSql(`num = 1 AND ${cond}`, conf, { database });
-      expect(errors, `${database}: ${cond}`).to.eql([error]);
+      if (error instanceof RegExp) {
+        expect(errors.length, cond).to.equal(1);
+        expect(errors[0]).to.match(error);
+      } else {
+        expect(errors, `${database}: ${cond}`).to.eql([error]);
+      }
       expect(Utils.getTree(tree).children1.length, cond).to.equal(1);
     };
 
@@ -1547,6 +1552,58 @@ describe("query with ops", () => {
         }
       });
     }
+
+    it("function that can't be used is reported", () => {
+      const argError = (error) => `Invalid value of arg String for func Lowercase: ${error}`;
+      for (const showErrorMessage of [false, true]) {
+        const conf = { ...config, settings: { ...config.settings, showErrorMessage } };
+        // unknown name in an argument
+        expectError("str = LOWER(\"zz\")", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str <> LOWER(zz)", argError("No config for field zz"), "MySQL", conf);
+        expectError("LOWER(\"zz\") = 'x'", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str = LOWER(UPPER(\"zz\"))", /No config for field zz$/, "TransactSQL", conf);
+        // function at the left side
+        expectError("LOWER(str) < b", "Operator less is not supported for field LOWER()", "TransactSQL", conf);
+        // argument of other type
+        expectError("str = LOWER(num)", argError("Field num is of type number, but expected text"), "TransactSQL", conf);
+        // only some functions are allowed for the field
+        const confWithFuncs = { ...conf, fields: { ...config.fields, title: { ...text, funcs: ["UPPER"] } } };
+        expectError("title = LOWER(b)", "Unsupported function LOWER for field title", "TransactSQL", confWithFuncs);
+        expect(load("title = UPPER(b)", "TransactSQL", confWithFuncs).length).to.equal(1);
+      }
+      for (const database of ["Sqlite", "TransactSQL", "MySQL"]) {
+        expect(load("str = LOWER(b)", database).length).to.equal(1);
+        expect(load("LOWER(UPPER(str)) = LOWER(UPPER(b))", database).length).to.equal(1);
+      }
+    });
+
+    it("value of a case that can't be used is reported", () => {
+      const withValueSources = (valueSources) => ({
+        ...config,
+        settings: { ...config.settings, caseValueField: { type: "text", valueSources } },
+      });
+      const importCases = (sql, valueSources = ["value", "field", "func"]) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, withValueSources(valueSources), { database: "TransactSQL" });
+        return { errors, values: tree && Utils.getTree(tree).children1.map(c => c.properties.value[0]) };
+      };
+      const argError = "Invalid value of arg String for func Lowercase: No config for field zz";
+      for (const [sql, error] of [
+        ["IF(num = 1, LOWER(\"zz\"), 'y')", argError],
+        ["IF(num = 1, 'x', LOWER(\"zz\"))", argError],
+        ["IF(num = 1, \"zz\", 'y')", "No config for field zz"],
+        ["IF(str = LOWER(\"zz\"), 'x', 'y')", argError],
+      ]) {
+        expect(importCases(sql), sql).to.eql({ errors: [error], values: undefined });
+      }
+      expect(importCases("IF(num = 1, \"b\", 'y')")).to.eql({ errors: [], values: ["b", "y"] });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')").errors).to.eql([]);
+      expect(importCases("IF(num = 1, \"b\", 'y')", ["value"])).to.eql({
+        errors: ["Field b can't be used as a value of CASE"], values: undefined
+      });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')", ["value", "field"])).to.eql({
+        errors: ["Function can't be used as a value of CASE"], values: undefined
+      });
+    });
 
     it("comparison that is forbidden by config is reported", () => {
       const conf = {
