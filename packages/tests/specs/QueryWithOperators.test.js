@@ -505,6 +505,49 @@ describe("query with ops", () => {
     });
   });
 
+  describe("LIKE escape of backslash and quote", () => {
+    // value is: a\b'c%
+    const value = "a\\b'c%";
+    const init = { and: [{ in: [value, { var: "str" }] }] };
+
+    describe("MySQL", () => {
+      export_checks([configs.with_all_types], init, "JsonLogic", {
+        "sql": String.raw`str LIKE '%a\\\\b\'c\%%'`,
+      });
+    });
+
+    describe("BigQuery", () => {
+      export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], init, "JsonLogic", {
+        "sql": String.raw`str LIKE '%a\\\\b\'c\\%%'`,
+      });
+    });
+
+    describe("PostgreSQL", () => {
+      export_checks([configs.with_all_types, configs.with_sql_dialect("PostgreSQL")], init, "JsonLogic", {
+        "sql": String.raw`str LIKE '%a\\b\'c\%%'`,
+      });
+    });
+  });
+
+  describe("LIKE unescape of backslash", () => {
+    const logic = { and: [{ in: ["a\\b%", { var: "str" }] }] };
+
+    describe("MySQL", () => {
+      const sql = String.raw`str LIKE '%a\\\\b\%%'`;
+      export_checks([configs.with_all_types], sql, "SQL", { sql, logic });
+    });
+
+    describe("BigQuery", () => {
+      const sql = String.raw`str LIKE '%a\\\\b\\%%'`;
+      export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], sql, "SQL", { sql, logic });
+    });
+
+    describe("PostgreSQL", () => {
+      const sql = String.raw`str LIKE '%a\\b\%%'`;
+      export_checks([configs.with_all_types, configs.with_sql_dialect("PostgreSQL")], sql, "SQL", { sql, logic });
+    });
+  });
+
   describe("starts_with and ends_with in ElasticSearch", () => {
     export_checks([configs.with_all_types], "str.startsWith('abc') && str.endsWith('xyz')", "SpEL", {
       "spel": "(str.startsWith('abc') && str.endsWith('xyz'))",

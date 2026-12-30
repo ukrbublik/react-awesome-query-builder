@@ -19,12 +19,14 @@ SqlString.unescapeLike = (val, sqlDialect = undefined) => {
     return val;
   }
   let res = val;
-  // unescape % and _
+  // unescape %, _ and \ - see `escapeLike`
   if (sqlDialect === "BigQuery") {
     // https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
-    res = res.replace(/\\\\([%_])/g, "$1");
+    res = res.replace(/\\\\(?:(\\)\\|([%_]))/g, "$1$2");
+  } else if (sqlDialect === "PostgreSQL") {
+    res = res.replace(/\\([%_\\])/g, "$1");
   } else {
-    res = res.replace(/\\([%_])/g, "$1");
+    res = res.replace(/\\(?:\\\\(\\)|([%_]))/g, "$1$2");
   }
   return res;
 };
@@ -37,13 +39,12 @@ SqlString.escapeLike = (val, any_start = true, any_end = true, sqlDialect = unde
   let res = SqlString.escape(val);
   // unwrap ''
   res = SqlString.trim(res);
-  // escape % and _
-  if (sqlDialect === "BigQuery") {
-    // https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
-    res = res.replace(/[%_\\]/g, "\\\\$&");
-  } else {
-    res = res.replace(/[%_]/g, "\\$&");
-  }
+  // escape %, _ and \ (LIKE has its own level of escaping with \)
+  // tip: literal \ is already escaped as \\ by SqlString.escape, other sequences like \' should be kept as is
+  // https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
+  const escapeChar = sqlDialect === "BigQuery" ? "\\\\" : "\\";
+  const escapedBackslash = sqlDialect === "PostgreSQL" ? "\\\\" : "\\\\\\\\";
+  res = res.replace(/\\\\|[%_]/g, (m) => m === "\\\\" ? escapedBackslash : escapeChar + m);
   // wrap with % for LIKE
   res = (any_start ? "%" : "") + res + (any_end ? "%" : "");
   // wrap ''
