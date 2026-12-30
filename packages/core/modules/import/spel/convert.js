@@ -120,7 +120,17 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
         not: isBetweenRev,
       };
       oneSpel._groupField = parentSpel?._groupField;
-      return convertOp(oneSpel, conv, config, meta, parentSpel);
+      res = convertOp(oneSpel, conv, config, meta, parentSpel);
+      if (res && spel.not) {
+        // `!(num >= 1 && num <= 5)`
+        if (res.type !== "group") {
+          res = wrapInDefaultConj(res, config, true);
+        } else {
+          res.properties.not = !res.properties.not;
+        }
+        spel.not = false; // already handled
+      }
+      return res;
     }
   }
 

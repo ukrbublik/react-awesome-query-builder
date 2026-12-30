@@ -858,11 +858,11 @@ const _parseRule = (op, arity, vals, parentField, conv, config, meta) => {
   returnVariants.sort(({isValidOp}) => isValidOp ? -1 : +1);
 
   if (returnVariants.length && !returnVariants[0].isValidOp) {
-    // Eg. `{"!": {"in": ["a", {"var": "str"}]}}` matches operator `not_like`, but only `like` is allowed for the field
-    const variant = returnVariants.find(({field, opKey}) => {
-      const opConfig = config.operators[opKey];
-      return opConfig._jsonLogicIsExclamationOp && canUseOperatorForField(config, field, opConfig.reversedOp);
-    });
+    // Eg. `{"!=": [{"var": "num"}, 2]}` matches operator `not_equal`, but only `equal` is allowed for the field.
+    // It can be a result of export with `reverseOperatorsForNot`
+    const variant = returnVariants.find(({field, opKey}) =>
+      canUseOperatorForField(config, field, config.operators[opKey].reversedOp)
+    );
     if (variant) {
       return { ...variant, opKey: config.operators[variant.opKey].reversedOp, isReversed: true };
     }

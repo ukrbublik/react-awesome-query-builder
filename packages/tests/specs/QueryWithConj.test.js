@@ -1,7 +1,8 @@
 import * as configs from "../support/configs";
 import * as inits from "../support/inits";
-import { with_qb_skins, export_checks } from "../support/utils";
+import { with_qb_skins, export_checks, load_tree } from "../support/utils";
 import { expect } from "chai";
+import { Utils, BasicConfig } from "@react-awesome-query-builder/ui";
 
 
 describe("query with conjunction", () => {
@@ -202,6 +203,21 @@ describe("query with conjunction", () => {
     });
   });
 
+  describe("should keep NOT before a range in SpEL", () => {
+    for (const [spel, expected] of [
+      ["!(num >= 1 && num <= 5)"],
+      ["(num == 2 && !(num >= 1 && num <= 5))"],
+      ["(!(num >= 1 && num <= 5) || num == 2)"],
+      ["(num == 2 && !(num < 1 || num > 5))"],
+      ["(num == 2 && !(!(num >= 1 && num <= 5)))", "(num == 2 && (num >= 1 && num <= 5))"],
+    ]) {
+      describe(spel, () => {
+        export_checks(configs.with_number_and_string, spel, "SpEL", { spel: expected ?? spel });
+        export_checks([configs.with_number_and_string, configs.with_reverse_operators], spel, "SpEL", { spel: expected ?? spel });
+      });
+    }
+  });
+
   describe("should keep NOT if reversed operator can't be used", () => {
     const with_restricted_operators = (BasicConfig) => ({
       ...BasicConfig,
@@ -257,6 +273,11 @@ describe("query with conjunction", () => {
       [{ "!": { "!": { "in": [ "a", str ] } } }, "str.contains('a')"],
       [{ "!": { "in": [ { "var": "color" }, [ "yellow", "green" ] ] } }, "!({'yellow', 'green'}.?[true].contains(color))"],
       [{ "!": { "==": [ carsCount, 2 ] } }, "!(cars.size() == 2)"],
+      // `!=` can be a result of export with `reverseOperatorsForNot`
+      [{ "!=": [ num, 2 ] }, "!(num == 2)"],
+      [{ "!": { "!=": [ num, 2 ] } }, "num == 2"],
+      [{ "!=": [ carsCount, 2 ] }, "!(cars.size() == 2)"],
+      [{ "some": [ cars, { "!=": [ year, 1 ] } ] }, "cars.?[!(year == 1)].size() > 0"],
       [{ "some": [ cars, { "!": { "==": [ year, 1 ] } } ] }, "cars.?[!(year == 1)].size() > 0"],
       [{ "some": [ cars, { "and": [ { "!": { "==": [ year, 1 ] } }, { "==": [ vendor, "a" ] } ] } ] }, "cars.?[!(year == 1) && vendor == 'a'].size() > 0"],
       [{ "some": [ cars, { "!": { "in": [ "a", vendor ] } } ] }, "cars.?[!(vendor.contains('a'))].size() > 0"],
@@ -288,6 +309,14 @@ describe("query with conjunction", () => {
         for (const [logic, spel] of logics) {
           describe(`JsonLogic ${JSON.stringify(logic)}`, () => {
             export_checks(configFns, logic, "JsonLogic", { spel });
+            it("should be same after export to JsonLogic and import", () => {
+              const config = configFns.reduce((c, f) => f(c), BasicConfig);
+              const { tree } = load_tree(logic, config, "JsonLogic");
+              const { logic: exported } = Utils.jsonLogicFormat(tree, config);
+              const { tree: tree2, errors } = load_tree(exported, config, "JsonLogic");
+              expect(errors).to.eql([]);
+              expect(Utils.spelFormat(tree2, config)).to.equal(spel);
+            });
           });
         }
       });
