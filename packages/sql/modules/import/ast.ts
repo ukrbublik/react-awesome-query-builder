@@ -318,13 +318,20 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
   };
 };
 
+// Names of columns, tables and functions. Unlike in string literals, \ is a regular char there
+const getIdentifier = (expr: string | ValueExpr): string => {
+  const name = String(typeof expr === "string" ? expr : expr.value);
+  // see `hideEscapeSequences`
+  return name.replace(/\\\\/g, "\\");
+};
+
 const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | undefined => {
   if (expr.type === "expr") {
     return undefined;
   }
   const parentheses = (expr as BaseExpr).parentheses;
-  const field = typeof expr.column === "string" ? expr.column : getExprStringValue(expr.column.expr, meta, not);
-  const table = expr.table ?? undefined;
+  const field = getIdentifier(typeof expr.column === "string" ? expr.column : expr.column.expr);
+  const table = expr.table ? getIdentifier(expr.table) : undefined;
 
   if (field === "") {
     // fix for empty string
@@ -367,7 +374,7 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
   // tip: for BigQuery parser puts name of function to `schema`
   const nameExpr = expr.name.name[0] ?? expr.name.schema;
   const nameType = nameExpr?.type as string;
-  const firstName = nameExpr?.value;
+  const firstName = nameExpr && getIdentifier(nameExpr);
   const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {

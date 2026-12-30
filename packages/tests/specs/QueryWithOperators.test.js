@@ -1062,6 +1062,43 @@ describe("query with ops", () => {
         expectError("str LIKE '%a!' ESCAPE '!'", "Sqlite", "Can't import LIKE pattern");
         expectError("str LIKE '%a!%' ESCAPE '!!'", "Sqlite", "ESCAPE should be a single character, but got '!!'");
       });
+      describe("backslashes in names of columns and tables are not changed", () => {
+        const names = ["a\\q", "a\\n", "a\\u0041", "a\\\\b", "a\\", "a\\'b", "a'b"];
+        const quotesForDatabases = {
+          "`": ["MySQL", "MariaDB", "Hive", "Snowflake", "BigQuery", "Sqlite", "TransactSQL", "DB2", "Athena", "Trino", "FlinkSQL", "Postgresql", undefined],
+          "\"": ["Postgresql", "Redshift", undefined],
+          "[": ["TransactSQL"],
+        };
+        for (const quote in quotesForDatabases) {
+          const wrap = (name) => quote + name + (quote === "[" ? "]" : quote);
+          for (const database of quotesForDatabases[quote]) {
+            it(`${database}: ${wrap("name")}`, () => {
+              for (const dialect of [undefined, "MySQL", "PostgreSQL", "BigQuery"]) {
+                for (const name of names) {
+                  if (quote === "\"" && name.endsWith("\\") && dialect !== "PostgreSQL") {
+                    // \" is an escaped quote
+                    continue;
+                  }
+                  const config = configs.with_sql_dialect(dialect)({
+                    ...BasicConfig,
+                    fields: {
+                      [name]: { type: "text" },
+                      [`tbl${name}`]: { type: "!struct", subfields: { col: { type: "text" } } },
+                    },
+                  });
+                  const sql = `${wrap(name)} = 'abc' AND ${wrap(`tbl${name}`)}.col = 'abc'`;
+                  const { tree, errors } = SqlUtils.loadFromSql(sql, config, { database });
+                  expect(errors, sql).to.eql([]);
+                  const { fixedTree, fixedErrors } = Utils.sanitizeTree(tree, config);
+                  expect(fixedErrors, sql).to.eql([]);
+                  const fields = Utils.getTree(fixedTree).children1.map(rule => rule.properties.field);
+                  expect(fields, sql).to.eql([name, `tbl${name}.col`]);
+                }
+              }
+            });
+          }
+        }
+      });
       it("escape sequences are decoded once and by rules of the database", () => {
         const u = "\\u005c"; // code of \
         expect(getValue(`str = '${u}x41'`, "BigQuery")).to.equal(String.raw`\x41`);
