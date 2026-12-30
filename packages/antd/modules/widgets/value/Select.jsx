@@ -59,7 +59,7 @@ export default class SelectWidget extends Component {
     const keysForFilter = config.settings.listKeysForSearch
       .map(k => mapListItemToOptionKeys[k]);
     const valueForFilter = keysForFilter
-      .map(k => (typeof option[k] == "string" ? option[k] : ""))
+      .map(k => (["string", "number"].includes(typeof option[k]) ? `${option[k]}` : ""))
       .join("\0");
     const matches = valueForFilter.toLowerCase().indexOf(input.toLowerCase()) >= 0;
     return matches;

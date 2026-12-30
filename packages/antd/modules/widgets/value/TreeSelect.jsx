@@ -65,7 +65,7 @@ export default class TreeSelectWidget extends Component {
   };
 
   filterTreeNode = (input, option) => {
-    const dataForFilter = option.title;
+    const dataForFilter = `${option.title}`; // can be number
     return dataForFilter.toLowerCase().indexOf(input.toLowerCase()) >= 0;
   };
 
