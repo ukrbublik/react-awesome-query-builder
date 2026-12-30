@@ -4,7 +4,9 @@ const fs = require("fs");
 const path = require("path");
 
 const version = process.argv[2];
-if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/.test(version || "")) {
+// https://semver.org/#is-there-a-suggested-regular-expression-regex-to-check-a-semver-string (without build metadata)
+const SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?$/;
+if (!SEMVER.test(version || "")) {
   console.error(`Invalid version: ${version}`);
   process.exit(1);
 }

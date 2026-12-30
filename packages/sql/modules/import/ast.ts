@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-redundant-type-constituents, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 
+import { Utils } from "@react-awesome-query-builder/core";
 import type { Meta, OutLogic, OutSelect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
 import {
@@ -133,10 +134,26 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
   };
 };
 
+// tip: parser returns content of string literals with escape sequences like \' or ''
+const unescapeString = (str: string, type: string, { sqlDialect }: Meta): string => {
+  if (sqlDialect === "PostgreSQL") {
+    // see `loadFromSql`
+    str = str.replace(/\\\\/g, "\\");
+  }
+  if (["single_quote_string", "double_quote_string", "string"].includes(type)) {
+    const quote = type === "single_quote_string" ? "'" : "\"";
+    return Utils.ExportUtils.SqlString.unescapeStr(str, sqlDialect, quote);
+  }
+  return str;
+};
+
 const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number | boolean => {
   let value = expr.value;
   if (expr.type === "boolean" && not) {
     value = !value;
+  }
+  if (typeof value === "string") {
+    value = unescapeString(value, expr.type, meta);
   }
   // todo: date literals?
   return value;

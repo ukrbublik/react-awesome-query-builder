@@ -2,7 +2,11 @@
 - 6.7.1
   - Fixed export of groups with NOT to ElasticSearch: `NOT (a OR b)` used unsupported `should_not`, `NOT (a AND b)` was exported as `NOT (a OR b)` (issues #830, #723)
   - Fixed search in select, multiselect and tree select widgets of AntDesign, MUI, Material-UI and Fluent UI for list values with numeric titles (issue #1249)
-  - Fixed escaping of backslash in SQL `LIKE` patterns: a value like `a\b` matched `ab` instead of `a\b` in MySQL
+  - Fixed escaping of quotes and backslashes in SQL export and import
+    - Backslash is escaped in `LIKE` patterns. Before, a value like `a\b` matched `ab` instead of `a\b` in MySQL
+    - For PostgreSQL (`sqlDialect: "PostgreSQL"`) strings are exported as `'O''Reilly'` instead of invalid `'O\'Reilly'`, and backslash is a regular char
+    - Strings with escaped quotes and backslashes are unescaped on import from SQL
+    - Added `Utils.ExportUtils.SqlString.escapeStr()` and `unescapeStr()`. `unescapeLike()` now expects a string processed with `unescapeStr()`
 - 6.7.0
   - Updated `i18next` to 26.3.4 to address GHSA-6jcc-5g8w-32mx (issue #1332). Consumers of `Utils.i18n` should note that i18next v26 requires TypeScript 5+ for type support and removes legacy translation formats and options (see the [i18next migration guide](https://www.i18next.com/misc/migration-guide)).
   - Added `price` widget based on `react-number-format` (PR #1206) (issue #1025)

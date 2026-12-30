@@ -229,9 +229,9 @@ const formatValue = (meta, config, currentValue, valueSrc, valueType, fieldWidge
       ret = fn.call(config.ctx, ...args);
     } else {
       if (Array.isArray(currentValue)) {
-        ret = currentValue.map(v => SqlString.escape(v));
+        ret = currentValue.map(v => SqlString.escapeStr(v, config.settings.sqlDialect));
       } else {
-        ret = SqlString.escape(currentValue);
+        ret = SqlString.escapeStr(currentValue, config.settings.sqlDialect);
       }
     }
   }

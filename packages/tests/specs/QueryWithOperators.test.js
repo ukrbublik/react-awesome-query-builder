@@ -505,46 +505,64 @@ describe("query with ops", () => {
     });
   });
 
-  describe("LIKE escape of backslash and quote", () => {
+  describe("escape of quotes and backslashes in SQL", () => {
+    const str = { var: "str" };
     // value is: a\b'c%
     const value = "a\\b'c%";
-    const init = { and: [{ in: [value, { var: "str" }] }] };
+    const like = { and: [{ in: [value, str] }] };
+    // tip: JsonLogic doesn't support starts_with and ends_with, so use SpEL
+    const startsWith = String.raw`str.startsWith('a\b''c%')`;
+    const endsWith = String.raw`str.endsWith('a\b''c%')`;
+    const equal = { and: [{ "==": [str, value] }] };
+    const oreillyLike = { and: [{ in: ["O'Reilly", str] }] };
+    const oreillyEqual = { and: [{ "==": [str, "O'Reilly"] }] };
 
-    describe("MySQL", () => {
-      export_checks([configs.with_all_types], init, "JsonLogic", {
-        "sql": String.raw`str LIKE '%a\\\\b\'c\%%'`,
+    // SQL should be imported to `query` and exported back without changes
+    const checkRoundTrip = (configFns, name, sql, query) => {
+      const isSpel = typeof query === "string";
+      describe(name, () => {
+        export_checks(configFns, query, isSpel ? "SpEL" : "JsonLogic", { sql });
+        export_checks(configFns, sql, "SQL", { sql, [isSpel ? "spel" : "logic"]: query });
       });
-    });
+    };
+
+    for (const dialect of [undefined, "MySQL"]) {
+      describe(dialect ?? "default dialect", () => {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\\\b\'c\%%'`, like);
+        checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\\\b\'c\%%'`, startsWith);
+        checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\\\b\'c\%'`, endsWith);
+        checkRoundTrip(configFns, "equal", String.raw`str = 'a\\b\'c%'`, equal);
+        checkRoundTrip(configFns, "O'Reilly (like)", String.raw`str LIKE '%O\'Reilly%'`, oreillyLike);
+        checkRoundTrip(configFns, "O'Reilly (equal)", String.raw`str = 'O\'Reilly'`, oreillyEqual);
+
+        describe("doubled quote", () => {
+          export_checks(configFns, "str LIKE '%O''Reilly%'", "SQL", {
+            sql: String.raw`str LIKE '%O\'Reilly%'`,
+            logic: oreillyLike,
+          });
+        });
+      });
+    }
 
     describe("BigQuery", () => {
-      export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], init, "JsonLogic", {
-        "sql": String.raw`str LIKE '%a\\\\b\'c\\%%'`,
-      });
+      const configFns = [configs.with_all_types, configs.with_sql_dialect("BigQuery")];
+      checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\\\b\'c\\%%'`, like);
+      checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\\\b\'c\\%%'`, startsWith);
+      checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\\\b\'c\\%'`, endsWith);
+      checkRoundTrip(configFns, "equal", String.raw`str = 'a\\b\'c%'`, equal);
+      checkRoundTrip(configFns, "O'Reilly", String.raw`str LIKE '%O\'Reilly%'`, oreillyLike);
     });
 
     describe("PostgreSQL", () => {
-      export_checks([configs.with_all_types, configs.with_sql_dialect("PostgreSQL")], init, "JsonLogic", {
-        "sql": String.raw`str LIKE '%a\\b\'c\%%'`,
-      });
-    });
-  });
-
-  describe("LIKE unescape of backslash", () => {
-    const logic = { and: [{ in: ["a\\b%", { var: "str" }] }] };
-
-    describe("MySQL", () => {
-      const sql = String.raw`str LIKE '%a\\\\b\%%'`;
-      export_checks([configs.with_all_types], sql, "SQL", { sql, logic });
-    });
-
-    describe("BigQuery", () => {
-      const sql = String.raw`str LIKE '%a\\\\b\\%%'`;
-      export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], sql, "SQL", { sql, logic });
-    });
-
-    describe("PostgreSQL", () => {
-      const sql = String.raw`str LIKE '%a\\b\%%'`;
-      export_checks([configs.with_all_types, configs.with_sql_dialect("PostgreSQL")], sql, "SQL", { sql, logic });
+      const configFns = [configs.with_all_types, configs.with_sql_dialect("PostgreSQL")];
+      checkRoundTrip(configFns, "like", String.raw`str LIKE '%a\\b''c\%%'`, like);
+      checkRoundTrip(configFns, "starts_with", String.raw`str LIKE 'a\\b''c\%%'`, startsWith);
+      checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\b''c\%'`, endsWith);
+      checkRoundTrip(configFns, "equal", String.raw`str = 'a\b''c%'`, equal);
+      checkRoundTrip(configFns, "O'Reilly", "str LIKE '%O''Reilly%'", oreillyLike);
+      checkRoundTrip(configFns, "trailing backslash", String.raw`str = 'C:\new\'`, { and: [{ "==": [str, "C:\\new\\"] }] });
+      checkRoundTrip(configFns, "select", "color IN ('yellow')", { and: [{ in: [{ var: "color" }, ["yellow"]] }] });
     });
   });
 

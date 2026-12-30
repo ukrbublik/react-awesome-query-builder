@@ -20,6 +20,7 @@ export const loadFromSql = (
   const meta: Meta = {
     errors: [], // mutable
     warnings: [], // mutable
+    sqlDialect: config.settings.sqlDialect,
   };
   const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const conv = buildConv(extendedConfig, meta);
@@ -37,6 +38,11 @@ export const loadFromSql = (
   }
   if (!sqlStr.startsWith("SELECT ")) {
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;
+  }
+
+  if (meta.sqlDialect === "PostgreSQL") {
+    // In PostgreSQL \ is a regular char in string literals, but parser treats it as escape char
+    sqlStr = sqlStr.replace(/\\/g, "\\\\");
   }
 
   const sqlParser = new NodeSqlParser();

@@ -188,16 +188,20 @@ const operators = {
         const not = sqlObj?.operator == "NOT LIKE";
         const [_left, right] = sqlObj.children || [];
         if (right?.valueType?.endsWith("_quote_string")) {
-          if (right?.value.startsWith("%") && right?.value.endsWith("%")) {
-            right.value = this.utils.SqlString.unescapeLike(right.value.substring(1, right.value.length - 1), sqlDialect);
+          const pattern = right.value;
+          const anyStart = pattern.startsWith("%");
+          // tip: trailing % can be escaped
+          const anyEnd = /^(?:[^\\]|\\[^])*%$/.test(pattern);
+          if (anyStart && anyEnd) {
+            right.value = this.utils.SqlString.unescapeLike(pattern.substring(1, pattern.length - 1), sqlDialect);
             sqlObj.operator = not ? "not_like" : "like";
             return sqlObj;
-          } else if (right?.value.startsWith("%")) {
-            right.value = this.utils.SqlString.unescapeLike(right.value.substring(1), sqlDialect);
+          } else if (anyStart) {
+            right.value = this.utils.SqlString.unescapeLike(pattern.substring(1), sqlDialect);
             sqlObj.operator = "ends_with";
             return sqlObj;
-          } else if (right?.value.endsWith("%")) {
-            right.value = this.utils.SqlString.unescapeLike(right.value.substring(0, right.value.length - 1), sqlDialect);
+          } else if (anyEnd) {
+            right.value = this.utils.SqlString.unescapeLike(pattern.substring(0, pattern.length - 1), sqlDialect);
             sqlObj.operator = "starts_with";
             return sqlObj;
           }
@@ -714,7 +718,7 @@ const widgets = {
       if (opDef.sqlOp == "LIKE" || opDef.sqlOp == "NOT LIKE") {
         return this.utils.SqlString.escapeLike(val, op != "starts_with", op != "ends_with", sqlDialect);
       } else {
-        return this.utils.SqlString.escape(val);
+        return this.utils.SqlString.escapeStr(val, sqlDialect);
       }
     },
     toJS: (val, fieldSettings) => (val),
@@ -733,7 +737,7 @@ const widgets = {
       if (opDef.sqlOp == "LIKE" || opDef.sqlOp == "NOT LIKE") {
         return this.utils.SqlString.escapeLike(val, op != "starts_with", op != "ends_with", sqlDialect);
       } else {
-        return this.utils.SqlString.escape(val);
+        return this.utils.SqlString.escapeStr(val, sqlDialect);
       }
     },
     spelFormatValue: function (val) { return this.utils.spelEscape(val); },
@@ -755,7 +759,7 @@ const widgets = {
       return isForDisplay ? this.utils.stringifyForDisplay(val) : JSON.stringify(val);
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-      return this.utils.SqlString.escape(val);
+      return this.utils.SqlString.escapeStr(val, sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef) {
       const isFloat = wgtDef.step && !Number.isInteger(wgtDef.step);
@@ -776,8 +780,8 @@ const widgets = {
     formatValue: function (val, fieldDef, wgtDef, isForDisplay) {      
       return isForDisplay ? this.utils.stringifyForDisplay(val) : JSON.stringify(val);
     },
-    sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef) {
-      return this.utils.SqlString.escape(val);
+    sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
+      return this.utils.SqlString.escapeStr(val, sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef) {
       const isFloat = wgtDef.step && !Number.isInteger(wgtDef.step);
@@ -796,7 +800,7 @@ const widgets = {
       return isForDisplay ? this.utils.stringifyForDisplay(val) : JSON.stringify(val);
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-      return this.utils.SqlString.escape(val);
+      return this.utils.SqlString.escapeStr(val, sqlDialect);
     },
     spelFormatValue: function (val) { return this.utils.spelEscape(val); },
     toJS: (val, fieldSettings) => (val),
@@ -813,7 +817,7 @@ const widgets = {
       return isForDisplay ? this.utils.stringifyForDisplay(valLabel) : JSON.stringify(val);
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-      return this.utils.SqlString.escape(val);
+      return this.utils.SqlString.escapeStr(val, sqlDialect);
     },
     spelFormatValue: function (val) { return this.utils.spelEscape(val); },
     toJS: (val, fieldSettings) => (val),
@@ -830,7 +834,7 @@ const widgets = {
       return isForDisplay ? valsLabels.map(this.utils.stringifyForDisplay) : vals.map(JSON.stringify);
     },
     sqlFormatValue: function (vals, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-      return vals.map(v => this.utils.SqlString.escape(v));
+      return vals.map(v => this.utils.SqlString.escapeStr(v, sqlDialect));
     },
     spelFormatValue: function (vals, fieldDef, wgtDef, op, opDef) {
       const isCallable = opDef && opDef.spelOp && opDef.spelOp.startsWith("${1}");
@@ -863,7 +867,7 @@ const widgets = {
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
-      return this.utils.SqlString.escape(dateVal.format("YYYY-MM-DD"));
+      return this.utils.SqlString.escapeStr(dateVal.format("YYYY-MM-DD"), sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef, op, opDef) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
@@ -946,7 +950,7 @@ const widgets = {
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
-      return this.utils.SqlString.escape(dateVal.format("HH:mm:ss"));
+      return this.utils.SqlString.escapeStr(dateVal.format("HH:mm:ss"), sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef, op, opDef) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
@@ -1020,7 +1024,7 @@ const widgets = {
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
-      return this.utils.SqlString.escape(dateVal.toDate());
+      return this.utils.SqlString.escapeStr(dateVal.toDate(), sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef, op, opDef) {
       const dateVal = this.utils.moment(val, wgtDef.valueFormat);
@@ -1121,7 +1125,7 @@ const widgets = {
       return isForDisplay ? (val ? "Yes" : "No") : JSON.stringify(!!val);
     },
     sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-      return this.utils.SqlString.escape(val);
+      return this.utils.SqlString.escapeStr(val, sqlDialect);
     },
     spelFormatValue: function (val, fieldDef, wgtDef, op, opDef) {
       return this.utils.spelEscape(val);
@@ -1649,7 +1653,7 @@ const mixinWidgetRangeslider = (config, addMixin = true) => {
         return isForDisplay ? this.utils.stringifyForDisplay(val) : JSON.stringify(val);
       },
       sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-        return this.utils.SqlString.escape(val);
+        return this.utils.SqlString.escapeStr(val, sqlDialect);
       },
       spelFormatValue: function (val) { return this.utils.spelEscape(val); },
       singleWidget: "slider",
@@ -1721,7 +1725,7 @@ const mixinWidgetTreeselect = (config, addMixin = true) => {
         return isForDisplay ? this.utils.stringifyForDisplay(valLabel) : JSON.stringify(val);
       },
       sqlFormatValue: function (val, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-        return this.utils.SqlString.escape(val);
+        return this.utils.SqlString.escapeStr(val, sqlDialect);
       },
       spelFormatValue: function (val) { return this.utils.spelEscape(val); },
       toJS: (val, fieldSettings) => (val),
@@ -1786,7 +1790,7 @@ const mixinWidgetTreemultiselect = (config, addMixin = true) => {
         return isForDisplay ? valsLabels.map(this.utils.stringifyForDisplay) : vals.map(JSON.stringify);
       },
       sqlFormatValue: function (vals, fieldDef, wgtDef, op, opDef, _, sqlDialect) {
-        return vals.map(v => this.utils.SqlString.escape(v));
+        return vals.map(v => this.utils.SqlString.escapeStr(v, sqlDialect));
       },
       spelFormatValue: function (val) { return this.utils.spelEscape(val); },
       toJS: (val, fieldSettings) => (val),

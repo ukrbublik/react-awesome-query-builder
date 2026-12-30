@@ -1,4 +1,4 @@
-import { Func, FuncValue, RuleValue, SimpleValue, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
+import { Func, FuncValue, RuleValue, SimpleValue, SqlDialect, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
 import type {
   ExpressionValue, ExprList, LocationRange, ValueExpr,
 } from "node-sql-parser";
@@ -44,6 +44,7 @@ export interface Meta {
   convertedObj?: OutSelect;
 
   // call meta
+  sqlDialect?: SqlDialect;
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;
