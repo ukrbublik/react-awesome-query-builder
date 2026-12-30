@@ -2,10 +2,7 @@
 
 [![npm](https://img.shields.io/npm/v/@react-awesome-query-builder/examples.svg)](https://www.npmjs.com/package/@react-awesome-query-builder/examples)
 
-Demo app, uses local library with hot reload.  
-You can switch between AntDesign, MUI, Bootstrap and vanilla widgets.  
-Uses complex config to demonstrate anvanced usage.  
-**Uses TypeScript.**
+TypeScript demo with hot reload and an advanced config. The demo defaults to MUI v9 and X Date Pickers v9. You can also switch to Ant Design, Fluent UI, Bootstrap, or vanilla widgets.
 
 ### Preview
 

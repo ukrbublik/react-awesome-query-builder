@@ -4,13 +4,23 @@
   - Added `price` widget based on `react-number-format` (PR #1206) (issue #1025)
   - Improved theming (PR #1188) (issues #892 #970 #599)
   - Dropped `compact_styles.scss`. Use class `.qb-compact` instead if you need. See new `vars_compact.scss` (PR #1188)
-  - Added customized modals to confirm item deleteion for Fluent, Bootstrap (PR #1188)
+  - Added custom deletion confirmation dialogs for Fluent UI and Bootstrap (PR #1188)
   - Added some missing type declarations. Restored support of AntDesign v4 (PR #1264)
-  - Added `showSelectedValueSourceLabel` to config settings (PR #1272) (issue #1144)
-  - Added support of MUI v7 and v9 and `@mui/x-date-pickers` v8 and v9. Dropped `@mui/base` from peer dependencies of `@react-awesome-query-builder/mui`
+  - Added `showSelectedValueSourceLabel` to config settings to display the selected value source in MUI (PR #1272) (issue #1144)
+  - Fixed the value of the Fluent UI boolean toggle (PR #1278) (issue #1277)
+  - Updated workspace tooling to pnpm 9 and refreshed development dependencies (PRs #1281, #1282)
+  - Added JsonLogic import to the demo (PR #1285) (issue #1267)
+  - Updated Ant Design widgets to use v5 APIs while keeping v4 compatibility. This includes button groups (PR #1290), autocomplete, and the field dropdown
+  - Fixed controlled `<Query>` updates and `onChange` notifications in React StrictMode (PR #1333)
+  - Added support for MUI v7 and v9 and `@mui/x-date-pickers` v8 and v9, including Autocomplete slot props and multiselect chips. Removed the `@mui/base` peer dependency (PR #1331)
   - Fixed layout of MUI slider and range slider widgets with marks: labels no longer overflow the rule
+  - Updated the MUI confirmation dialog dependency to support React 19
+  - Standardized the examples and MUI sandboxes on MUI v9 and X Date Pickers v9. Removed the deprecated Material-UI v4 skin from the main demo
   - Fixed missing `starts_with` and `ends_with` operators in output to ElasticSearch (issue #1279)
   - Fixed autocomplete search in list values with numeric titles (PR #1336) (issue #1249)
+  - Refreshed workspace dependencies and moved CI to Node 24. The development workspace now requires Node `^22.13.0 || >=24` (PR #1339)
+  - Updated Next.js sandbox session handling for Vercel and skipped storage lookups on first visits (PRs #1339, #1340)
+  - Updated the demo to the patched React Router 6.30.6 (PR #1341)
 - 6.6.15
   - Fixed support of AntDesign 4.x DatePicker (PR #1239) (issue #1238)
   - Prevent potential prototype pollution in `OtherUtils.mergeIn` and `OtherUtils.setIn` (PR #1240)

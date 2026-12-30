@@ -3,7 +3,7 @@ import { expect } from "chai";
 import { ReactWrapper } from "enzyme";
 import * as configs from "../support/configs";
 import * as inits from "../support/inits";
-import { with_qb_mui, hexToRgbString } from "../support/utils";
+import { with_qb_mui, hexToRgbString, sleep } from "../support/utils";
 import { getAutocompleteUtils } from "../support/autocomplete";
 import Select, { SelectChangeEvent } from "@mui/material/Select";
 
@@ -95,6 +95,38 @@ describe("mui core widgets", () => {
 });
 
 describe("mui widgets interactions", () => {
+
+  it("removes a rule only after confirmation", async () => {
+    await with_qb_mui([
+      configs.with_modified_delete_label,
+      (config) => ({
+        ...config,
+        settings: {
+          ...config.settings,
+          removeRuleConfirmOptions: { title: "Delete this rule?", okText: "Delete", cancelText: "Keep" },
+        },
+      }),
+    ], inits.with_2_numbers, "JsonLogic", async (qb, {onChange, expect_jlogic}) => {
+      const openConfirmation = () => qb.find("button[aria-label='Delete rule']").first().simulate("click");
+      const choose = (label: string) => {
+        const button = Array.from(document.querySelectorAll<HTMLButtonElement>("[role='dialog'] button"))
+          .find(button => button.textContent === label);
+        expect(button, `${label} button`).to.exist;
+        button?.click();
+      };
+
+      openConfirmation();
+      choose("Keep");
+      await sleep(0);
+      expect(onChange.callCount).to.equal(0);
+
+      openConfirmation();
+      choose("Delete");
+      await sleep(0);
+      expect(onChange.callCount).to.equal(1);
+      expect_jlogic([null, { "and": [{ "==": [{ "var": "num" }, 3] }] }]);
+    });
+  });
 
   it("change date", async () => {
     await with_qb_mui(configs.with_date_and_time, inits.with_date_and_time, "JsonLogic", (qb, {expect_jlogic}) => {

@@ -9,7 +9,9 @@ export const MuiUseConfirm = function () {
       confirmationText: okText || "Ok",
       cancellationText: cancelText || "Cancel",
     })
-      .then(onOk)
+      .then(({ confirmed }) => {
+        if (confirmed) onOk();
+      })
       .catch(() => {});
   };
 };

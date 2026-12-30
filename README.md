@@ -139,10 +139,10 @@ See [API](#api) and [config](#config-format) for documentation.
 
 ## Demo apps
 
-- [`pnpm start`](/packages/examples) - demo app with hot reload of demo code and local library code, uses TS, uses complex config to demonstrate anvanced usage, uses all supported UI frameworks.
-- [`pnpm sandbox-ts`](/packages/sandbox) - simple demo app, built with Vite, uses TS, uses MUI widgets.
+- [`pnpm start`](/packages/examples) - TypeScript demo with hot reload, an advanced config, and skins for MUI v9, Ant Design, Fluent UI, Bootstrap, and vanilla widgets.
+- [`pnpm sandbox-ts`](/packages/sandbox) - simple TypeScript demo built with Vite, using MUI v9 widgets.
 - [`pnpm sandbox-js`](/packages/sandbox_simple) - simplest demo app, built with Vite, not uses TS, uses vanilla widgets.
-- [`pnpm sandbox-next`](/packages/sandbox_next) - advanced demo app with server side, built with Next.js, uses TS, uses MUI widgets, has API to save/load query value and query config from storage.
+- [`pnpm sandbox-next`](/packages/sandbox_next) - TypeScript demo built with Next.js, using MUI v9 widgets and an API to save and load queries and configs.
 
 
 ## Usage
