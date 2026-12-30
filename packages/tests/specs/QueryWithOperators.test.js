@@ -1528,7 +1528,12 @@ describe("query with ops", () => {
     // Rest of conditions should be kept, and there should be exactly one error
     const expectError = (cond, error, database, conf = config) => {
       const { tree, errors } = SqlUtils.loadFromSql(`num = 1 AND ${cond}`, conf, { database });
-      expect(errors, `${database}: ${cond}`).to.eql([error]);
+      if (error instanceof RegExp) {
+        expect(errors.length, cond).to.equal(1);
+        expect(errors[0]).to.match(error);
+      } else {
+        expect(errors, `${database}: ${cond}`).to.eql([error]);
+      }
       expect(Utils.getTree(tree).children1.length, cond).to.equal(1);
     };
 
@@ -1548,6 +1553,62 @@ describe("query with ops", () => {
         }
       });
     }
+
+    it("function that can't be used is reported", () => {
+      const argError = (error) => `Invalid value of arg String for func Lowercase: ${error}`;
+      for (const showErrorMessage of [false, true]) {
+        const conf = { ...config, settings: { ...config.settings, showErrorMessage } };
+        // unknown name in an argument
+        expectError("str = LOWER(\"zz\")", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str <> LOWER(zz)", argError("No config for field zz"), "MySQL", conf);
+        expectError("LOWER(\"zz\") = 'x'", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str = LOWER(UPPER(\"zz\"))", /No config for field zz$/, "TransactSQL", conf);
+        // function at the left side
+        expectError("LOWER(str) < b", "Operator less is not supported for field LOWER()", "TransactSQL", conf);
+        // argument of other type
+        expectError("str = LOWER(num)", argError("Field num is of type number, but expected text"), "TransactSQL", conf);
+        // only some functions are allowed for the field
+        const confWithFuncs = { ...conf, fields: { ...config.fields, title: { ...text, funcs: ["UPPER"] } } };
+        expectError("title = LOWER(b)", "Unsupported function LOWER for field title", "TransactSQL", confWithFuncs);
+        expect(load("title = UPPER(b)", "TransactSQL", confWithFuncs).length).to.equal(1);
+      }
+      for (const database of ["Sqlite", "TransactSQL", "MySQL"]) {
+        expect(load("str = LOWER(b)", database).length).to.equal(1);
+        expect(load("LOWER(UPPER(str)) = LOWER(UPPER(b))", database).length).to.equal(1);
+      }
+    });
+
+    it("value of a case that can't be used is reported", () => {
+      const withValueSources = (valueSources) => ({
+        ...config,
+        settings: { ...config.settings, caseValueField: { type: "text", valueSources } },
+      });
+      const importCases = (sql, valueSources = ["value", "field", "func"]) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, withValueSources(valueSources), { database: "TransactSQL" });
+        return { errors, values: tree && Utils.getTree(tree).children1.map(c => c.properties.value[0]) };
+      };
+      const argError = "Invalid value of arg String for func Lowercase: No config for field zz";
+      for (const [sql, error] of [
+        ["IF(num = 1, LOWER(\"zz\"), 'y')", argError],
+        ["IF(num = 1, 'x', LOWER(\"zz\"))", argError],
+        ["IF(num = 1, \"zz\", 'y')", "No config for field zz"],
+        ["IF(str = LOWER(\"zz\"), 'x', 'y')", argError],
+      ]) {
+        expect(importCases(sql), sql).to.eql({ errors: [error], values: undefined });
+      }
+      expect(importCases("IF(num = 1, \"b\", 'y')")).to.eql({ errors: [], values: ["b", "y"] });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')").errors).to.eql([]);
+      expect(importCases("IF(num = 1, \"b\", 'y')", ["value"])).to.eql({
+        errors: ["Field b can't be used as a value of CASE"], values: undefined
+      });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')", ["value", "field"])).to.eql({
+        errors: ["Function can't be used as a value of CASE"], values: undefined
+      });
+      expect(importCases("IF(num = 1, 'x', str)", ["field"])).to.eql({
+        errors: ["Constant \"x\" can't be used as a value of CASE"], values: undefined
+      });
+      expect(importCases("IF(num = 1, \"b\", str)", ["field"])).to.eql({ errors: [], values: ["b", "str"] });
+    });
 
     it("comparison that is forbidden by config is reported", () => {
       const conf = {
@@ -1657,6 +1718,65 @@ describe("query with ops", () => {
       expect(load("\"x\" = str", { database: "MySQL" })).to.eql({ errors: [], sql: "str = 'x'" });
     });
 
+    // field `score` with changed config
+    const withScore = (score, settings) => ({
+      ...config,
+      fields: { ...config.fields, score: { type: "number", ...score } },
+      settings: { ...config.settings, ...settings },
+    });
+    const loadWith = (conf, sql) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, conf);
+      const { fixedTree, fixedErrors, nonFixedErrors } = Utils.sanitizeTree(tree, conf);
+      expect(fixedErrors, sql).to.eql([]);
+      return { errors, sql: Utils.sqlFormat(fixedTree, conf), nonFixedErrors };
+    };
+
+    it("operator is checked after NOT is reversed", () => {
+      for (const [operator, sql, expected] of [
+        ["equal", "NOT (score <> 2)", "score = 2"],
+        ["not_equal", "NOT (score = 2)", "score <> 2"],
+        ["less_or_equal", "NOT (score > 2)", "score <= 2"],
+        ["less_or_equal", "NOT (2 < score)", "score <= 2"],
+        ["greater", "NOT (score <= 2)", "score > 2"],
+        ["is_null", "NOT (score IS NOT NULL)", "score IS NULL"],
+        ["is_not_null", "NOT (score IS NULL)", "score IS NOT NULL"],
+        ["not_between", "NOT (score BETWEEN 1 AND 2)", "score NOT BETWEEN 1 AND 2"],
+      ]) {
+        const reversed = loadWith(withScore({ operators: [operator] }, { reverseOperatorsForNot: true }), sql);
+        expect(reversed.errors, sql).to.eql([]);
+        expect(reversed.sql, sql).to.equal(expected);
+      }
+      const conf = withScore({ operators: ["equal"] }, { reverseOperatorsForNot: false });
+      expect(loadWith(conf, "num = 1 AND NOT (score <> 2)").errors).to.eql(["Operator not_equal is not supported for field score"]);
+    });
+
+    it("constant is reported if the field doesn't allow it", () => {
+      for (const showErrorMessage of [false, true]) {
+        const conf = withScore({ valueSources: ["field"] }, { showErrorMessage });
+        for (const [cond, operator] of [
+          ["5 < score", "greater"], ["score > 5", "greater"], ["score = 5", "equal"],
+          ["score BETWEEN 5 AND 6", "between"], ["score BETWEEN num AND 5", "between"],
+        ]) {
+          const { errors, sql } = loadWith(conf, `num = 1 AND ${cond}`);
+          expect(errors, cond).to.eql([`Operator "${operator}" doesn't support constant 5 as a value`]);
+          expect(sql, cond).to.equal("num = 1");
+        }
+        expect(loadWith(conf, "num < score").errors).to.eql([]);
+        expect(loadWith(conf, "score IS NULL").sql).to.equal("score IS NULL");
+      }
+    });
+
+    it("constant of a wrong type is reported if validation removes it", () => {
+      const sql = "num = 1 AND 'x' < num2";
+      const removed = loadWith(withScore({}, { showErrorMessage: false }), sql);
+      expect(removed.errors).to.eql(["Value should have JS type number, but got value of type string"]);
+      expect(removed.sql).to.equal("num = 1");
+      // tip: with this setting the rule is kept, and user can see the error and fix the value
+      const kept = loadWith(withScore({}, { showErrorMessage: true }), sql);
+      expect(kept.errors).to.eql([]);
+      expect(kept.nonFixedErrors.length).to.equal(1);
+    });
+
     it("condition that can't be used in a rule is reported", () => {
       for (const [cond, error] of [
         ["1 = 1", "Left side of operator = should be a field or function, but got 1"],
@@ -1671,7 +1791,7 @@ describe("query with ops", () => {
         ["str IN ('a', 'b')", "Operator select_any_in is not supported for field str"],
         ["str > 'x'", "Operator greater is not supported for field str"],
         ["'x' > str", "Operator less is not supported for field str"],
-        ["LOWER(str) > 'x'", "Operator greater is not supported for function LOWER"],
+        ["LOWER(str) > 'x'", "Operator greater is not supported for field LOWER()"],
       ]) {
         expect(load(`num = 1 AND ${cond}`), cond).to.eql({ errors: [error], sql: "num = 1" });
       }

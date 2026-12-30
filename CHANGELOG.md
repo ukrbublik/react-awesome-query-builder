@@ -24,7 +24,7 @@
     - An index of an array, like `arr[0] = 1`, causes an import error. Before, it was ignored
     - A name without a table is imported as a field with exactly this name, if there is one. Before, a nested field with same key could be used instead
   - Fixed import from SQL for names in double quotes with option `database` of `loadFromSql()`: `"TransactSQL"`, `"Snowflake"`, `"DB2"`, `"Athena"`, `"Trino"` and `"Sqlite"`. Eg. `str = "b"` was imported as `str = 'b'`, and `"b" = 'x'` was lost. For `"Sqlite"` it's still a string if there is no such field in config
-  - Import from SQL reports an error for a field or function that can't be used as a value, instead of losing the condition on validation. Eg. `str LIKE other`, `str <> str`, `str = unknown`, `str LIKE 'abx%' ESCAPE "b"`
+  - Import from SQL reports an error for a field or function that can't be used as a value, instead of losing the condition on validation. Eg. `str LIKE other`, `str <> str`, `str = unknown`, `str = LOWER(unknown)`, `str LIKE 'abx%' ESCAPE "b"`
   - Fixed import from SQL for conditions with a constant at the left side: `5 < num` is imported as `num > 5`. If a condition can't be used in a rule, import reports an error instead of losing the condition on validation. Eg. `1 = 1`, `num = NULL`, `str IN ('a', 'b')` for a text field
   - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)

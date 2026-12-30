@@ -107,6 +107,8 @@ export const loadFromSql = (
     warnings: [], // mutable
     ...getStringSyntax(config, options),
     doubleQuotes: getDoubleQuotes(config, options),
+    // tip: compiled, if `useConfigCompress` is used
+    validationConfig: Utils.ConfigUtils.extendConfig(config, undefined, true),
     findColumn: (name) => findColumn(name, extendedConfig),
   };
   const conv = buildConv(extendedConfig, meta);
