@@ -173,7 +173,8 @@ const formatGroup = (item, config, meta, parentField = null) => {
       return undefined;
   }
 
-  const omitBrackets = isRuleGroup;
+  // tip: filter of array is already inside [], but group with mode "struct" is a part of parent expression
+  const omitBrackets = isRuleGroupArray;
   const filter = list.size ? conjunctionDefinition.spelFormatConj.call(config.ctx, list, conjunction, not, omitBrackets) : null;
 
   // build result
