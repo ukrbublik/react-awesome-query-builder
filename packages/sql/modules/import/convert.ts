@@ -177,6 +177,32 @@ const canUseOperator = (opKey: string | undefined, field: RuleProperties["field"
   return !!fieldConfig?.operators?.includes(opKey);
 };
 
+const TYPES_WITHOUT_EMPTY_STRING = ["number", "date", "time", "datetime", "boolean"];
+
+// `COALESCE(field, '') = ''` can be represented only with operator `is_empty` (or reversed one).
+// If it's not allowed for the field, validation would silently replace it with `is_null`, which doesn't match an empty string
+const resolveEmptyOperator = (
+  opKey: string, field: RuleProperties["field"], config: Config, meta: Meta
+): { opKey: string, not: boolean } | undefined => {
+  const fieldConfig = field ? Utils.ConfigUtils.getFieldConfig(config, field) as FieldConfigExt | null : null;
+  if (!["is_empty", "is_not_empty"].includes(opKey) || !fieldConfig) {
+    return { opKey, not: false };
+  }
+  const type = (fieldConfig as unknown as Func).returnType ?? fieldConfig.type;
+  if (TYPES_WITHOUT_EMPTY_STRING.includes(type)) {
+    opKey = opKey === "is_empty" ? "is_null" : "is_not_null";
+  }
+  if (canUseOperator(opKey, field, config)) {
+    return { opKey, not: false };
+  }
+  const reversedOp = config.operators[opKey]?.reversedOp;
+  if (canUseOperator(reversedOp, field, config)) {
+    return { opKey: reversedOp!, not: true };
+  }
+  meta.errors.push(`Operator ${opKey} is not supported for field ${typeof field === "string" ? field : JSON.stringify(field)}`);
+  return undefined;
+};
+
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
   let opKeys = conv.operators[logic.operator!];
   let opKey = opKeys?.[0];
@@ -254,6 +280,16 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   } else if (left?.valueSrc === "func") {
     properties.field = left.value;
     properties.fieldSrc = left.valueSrc;
+  }
+
+  const resolvedOp = resolveEmptyOperator(opKey, properties.field, config, meta);
+  if (!resolvedOp) {
+    return undefined;
+  }
+  opKey = resolvedOp.opKey;
+  properties.operator = opKey;
+  if (resolvedOp.not) {
+    logic.not = !logic.not;
   }
 
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);

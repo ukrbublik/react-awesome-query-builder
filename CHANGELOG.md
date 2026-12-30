@@ -7,6 +7,7 @@
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
     - Comparison with an operand that can't be imported (eg. unknown function, `CAST()`) is skipped with an import error instead of creating an incomplete rule
     - `IFNULL(field, value)` causes an import error. Before, `value` was ignored. `IFNULL(field, '') = ''` is imported as "Is empty", same as `COALESCE(field, '') = ''`
+    - `COALESCE(field, '') = ''` causes an import error if operator "Is empty" is not allowed for the text field. Before, it was replaced by validation with "Is null", which doesn't match an empty string
     - If the condition in `WHERE` can't be imported, an expression from `SELECT` is no longer imported instead
     - Fixed a crash on import of any function with `database: "BigQuery"`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
