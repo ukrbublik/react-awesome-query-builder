@@ -1071,6 +1071,45 @@ describe("query with ops", () => {
         // \u and \f are not escape sequences in MySQL
         expect(getValue(String.raw`str = '\u0041\f\\u0041\n\\n'`, "MySQL")).to.equal("u0041f\\u0041\n\\n");
       });
+      it("Snowflake, Hive, Redshift: own escape sequences", () => {
+        expect(getValue(String.raw`str = '\u0041\x42\103\f\0\z\%\\u0041'`, "Snowflake")).to.equal("ABC\f\0z%\\u0041");
+        expect(getValue("str = 'O''Reilly'", "Snowflake")).to.equal("O'Reilly");
+        expect(getValue(String.raw`str = '\u0041\103\Z\f\x41\\u0041'`, "Hive")).to.equal("AC\x1afx41\\u0041");
+        expect(getValue(String.raw`str LIKE '%a\%b%'`, "Hive")).to.equal("a%b");
+        expect(getValue(String.raw`str = '\x41\102\7\f\z\%\\x41'`, "Redshift")).to.equal("AB\x07\fz%\\x41");
+        expect(getValue(String.raw`str LIKE '%a\\_b%'`, "Redshift")).to.equal("a_b");
+        // \% is same as % in string, so it's a wildcard
+        expectError(String.raw`str LIKE '%a\%b%'`, "Redshift", "Can't import LIKE pattern '%a%b%'");
+        expectError(String.raw`str LIKE '%a\%b%'`, "Snowflake", "Can't import LIKE pattern '%a%b%'");
+      });
+      it("BigQuery: raw and triple-quoted strings", () => {
+        const cases = [
+          [`r"''abc''"`, "''abc''"],
+          [`r'""abc""'`, "\"\"abc\"\""],
+          [`r"""abc"""`, "abc"],
+          ["r'''abc'''", "abc"],
+          [`R"""a"b""c'd"""`, "a\"b\"\"c'd"],
+          [`"""a"b""c'd"""`, "a\"b\"\"c'd"],
+          ["'''it's'''", "it's"],
+          [String.raw`"\"\"abc\"\""`, "\"\"abc\"\""],
+          [`"''abc''"`, "''abc''"],
+          [String.raw`r'a\'b\\c\n\u0041'`, String.raw`a\'b\\c\n\u0041`],
+          [String.raw`r"""a\"""b"""`, String.raw`a\"""b`],
+          [String.raw`"""a\n\"\x41\\"""`, "a\n\"A\\"],
+          ["'''a\nb\r\nc'''", "a\nb\nc"],
+          ["''''''", ""],
+        ];
+        for (const [literal, value] of cases) {
+          expect(getOperator(`str = ${literal}`, "BigQuery"), literal).to.eql(["equal", value]);
+          if (/^r|^"""|^'''/i.test(literal)) {
+            expect(getValue(`str = ${literal}`, undefined, "BigQuery"), literal).to.equal(value);
+            expect(getValue(`str = ${literal}`, "BigQuery", "PostgreSQL"), literal).to.equal(value);
+          }
+        }
+        // quotes in comments and names don't start a string
+        expect(getValue("/* it's */ str = r'''a''' -- it's r'''", "BigQuery")).to.equal("a");
+        expect(getValue("`str` = 'r\"\"\"a\"\"\"'", "BigQuery")).to.equal("r\"\"\"a\"\"\"");
+      });
       it("all kinds of string literals", () => {
         expect(getOperator("str LIKE \"abc%\"", "BigQuery")).to.eql(["starts_with", "abc"]);
         expect(getOperator("str LIKE '''abc%'''", "BigQuery")).to.eql(["starts_with", "abc"]);
@@ -1110,6 +1149,43 @@ describe("query with ops", () => {
         }
       });
       checkRoundTrip(configFns, "select", "color IN ('yellow')", { and: [{ in: [{ var: "color" }, ["yellow"]] }] });
+    });
+  });
+
+  describe("import of unsupported SQL expressions", () => {
+    const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
+    const getRule = (sql, options) => {
+      const { tree, errors } = load(sql, options);
+      expect(errors, sql).to.eql([]);
+      const { field, operator, value } = Utils.getTree(tree).children1[0].properties;
+      return [field, operator, ...value];
+    };
+
+    for (const database of ["Sqlite", "BigQuery"]) {
+      it(`${database}: fallback value of IFNULL is not ignored`, () => {
+        for (const sql of ["IFNULL(num, CAST(1 AS INTEGER)) = 1", "IFNULL(num, 1) = 1", "IFNULL(num, 0) = 0", "IFNULL(str, 'a') <> ''", "IFNULL(num) = 1"]) {
+          for (const query of [sql, `NOT ${sql}`]) {
+            const { tree, errors } = load(query, { database });
+            expect(tree, query).to.equal(undefined);
+            expect(errors, query).to.not.eql([]);
+          }
+        }
+      });
+      it(`${database}: IFNULL can be used instead of COALESCE to check for empty value`, () => {
+        for (const func of ["IFNULL", "COALESCE"]) {
+          expect(getRule(`${func}(str, '') = ''`, { database })).to.eql(["str", "is_empty"]);
+          expect(getRule(`${func}(str, '') <> ''`, { database })).to.eql(["str", "is_not_empty"]);
+        }
+      });
+    }
+
+    it("SELECT is used only if there is no WHERE", () => {
+      const { tree, errors } = load("SELECT num = 5 FROM t WHERE num = CAST('1' AS INT)");
+      expect(tree).to.equal(undefined);
+      expect(errors).to.not.eql([]);
+      expect(getRule("SELECT num = 5 FROM t WHERE num = 1")).to.eql(["num", "equal", 1]);
+      expect(getRule("SELECT COUNT(str) FROM t WHERE num = 1")).to.eql(["num", "equal", 1]);
+      expect(getRule("SELECT num = 5 FROM t")).to.eql(["num", "equal", 5]);
     });
   });
 

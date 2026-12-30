@@ -1,12 +1,12 @@
 /* eslint-disable @typescript-eslint/no-redundant-type-constituents, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 
 import {
-  Utils, Config, JsonTree, ImmutableTree,
+  Utils, Config, JsonTree, ImmutableTree, SqlDialect,
 } from "@react-awesome-query-builder/core";
 import {
   Parser as NodeSqlParser, Option as SqlParseOption, AST,
 } from "node-sql-parser";
-import type { Meta, OutSelect } from "./types";
+import type { Meta, OutSelect, StringDialect } from "./types";
 import { processAst } from "./ast";
 import { buildConv } from "./conv";
 import { convertToTree } from "./convert";
@@ -18,6 +18,14 @@ const DATABASES_WITH_STANDARD_STRINGS = ["postgresql", "transactsql", "sqlite", 
 // Values of option `database` where \ is not an escape char in LIKE patterns, if ESCAPE is not used
 const DATABASES_WITHOUT_LIKE_ESCAPE = ["transactsql", "sqlite", "db2", "athena", "trino", "flinksql", "snowflake"];
 
+// Values of option `database` with own escape sequences in string literals
+const STRING_DIALECTS: Record<string, StringDialect> = {
+  bigquery: "BigQuery",
+  snowflake: "Snowflake",
+  hive: "Hive",
+  redshift: "Redshift",
+};
+
 const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "sqlDialect" | "noLikeEscape" | "hasLikeBrackets"> => {
   const { sqlDialect } = config.settings;
   const database = options?.database?.toLowerCase();
@@ -26,10 +34,33 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
     return { sqlDialect };
   }
   return {
-    sqlDialect: DATABASES_WITH_STANDARD_STRINGS.includes(database) ? "PostgreSQL" : database === "bigquery" ? "BigQuery" : "MySQL",
+    sqlDialect: DATABASES_WITH_STANDARD_STRINGS.includes(database) ? "PostgreSQL" : (STRING_DIALECTS[database] ?? "MySQL"),
     noLikeEscape: DATABASES_WITHOUT_LIKE_ESCAPE.includes(database),
     hasLikeBrackets: database === "transactsql",
   };
+};
+
+// Comments, quoted names, strings
+const BIGQUERY_TOKENS = /--[^\n]*|#[^\n]*|\/\*[^]*?\*\/|`(?:\\[^]|[^\\`])*`|(\br)?('''|"""|'|")((?:\\[^]|(?!\2)[^\\])*)\2/gi;
+
+// Parser doesn't support triple-quoted strings, and doesn't tell which quotes are used for raw strings (like r"\d").
+// So replace them with regular strings with same value
+const replaceBigQueryStrings = (sqlStr: string, sqlDialect: SqlDialect | undefined): string => {
+  const { SqlString } = Utils.ExportUtils;
+  return sqlStr.replace(BIGQUERY_TOKENS, (found: string, raw?: string, quote?: string, content?: string) => {
+    const isTripleQuoted = quote?.length === 3;
+    if (!raw && !isTripleQuoted) {
+      return found;
+    }
+    let value = content!;
+    if (isTripleQuoted) {
+      value = value.replace(/\r\n?/g, "\n");
+    }
+    if (!raw) {
+      value = SqlString.unescapeStr(value, "BigQuery");
+    }
+    return SqlString.canEscapeStr(value, sqlDialect) ? SqlString.escapeStr(value, sqlDialect) : found;
+  });
 };
 
 // Parser decodes some escape sequences in string literals (like \n and \u0041), but not all, and doesn't respect the dialect.
@@ -68,6 +99,10 @@ export const loadFromSql = (
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;
   }
 
+  const { sqlDialect } = config.settings;
+  if (options.database?.toLowerCase() === "bigquery" || sqlDialect === "BigQuery") {
+    sqlStr = replaceBigQueryStrings(sqlStr, sqlDialect ?? "BigQuery");
+  }
   sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
 
   const sqlParser = new NodeSqlParser();

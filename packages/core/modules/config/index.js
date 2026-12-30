@@ -349,7 +349,8 @@ const operators = {
     sqlImport: function (sqlObj, _, sqlDialect) {
       if (sqlObj?.operator === "=" || sqlObj?.operator === "<>") {
         const [left, right] = sqlObj.children || [];
-        if (right?.value === "" && left?.func === "COALESCE" && left?.children?.[1]?.value === "") {
+        const isCoalesce = left?.func === "COALESCE" || left?.func === "IFNULL";
+        if (right?.value === "" && isCoalesce && left?.children?.[1]?.value === "") {
           sqlObj.operator = sqlObj?.operator === "=" ? "is_empty" : "is_not_empty";
           sqlObj.children = [ left.children[0] ];
           return sqlObj;

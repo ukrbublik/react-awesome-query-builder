@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-redundant-type-constituents, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access */
 
-import { Utils } from "@react-awesome-query-builder/core";
-import type { Meta, OutLogic, OutSelect } from "./types";
+import { SqlDialect, Utils } from "@react-awesome-query-builder/core";
+import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
 import {
   // ext
@@ -17,16 +17,18 @@ export const processAst = (sqlAst: AST, meta: Meta): OutSelect => {
     meta.errors.push(`Expected SELECT, but got ${sqlAst.type}`);
   }
   const select = sqlAst as Select;
-  const pWhere = processLogic(select.where, meta);
+  if (select.where) {
+    // tip: Expressions in SELECT are not conditions, so should not be used instead of WHERE, even if it can't be processed
+    return {
+      where: processLogic(select.where, meta),
+    };
+  }
   const selectExpr = ((select.columns ?? []) as Column[]).find(c => c.type === "expr");
-  const pSelectExpr = processLogic(selectExpr?.expr as Logic, meta);
-  const hasLogic = select.where || selectExpr?.expr;
-  if (!hasLogic) {
+  if (!selectExpr?.expr) {
     meta.errors.push("No logic found in WHERE/SELECT");
   }
   return {
-    where: pWhere,
-    select: pSelectExpr,
+    select: processLogic(selectExpr?.expr as Logic, meta),
   };
 };
 
@@ -190,8 +192,54 @@ const normalizeLikePattern = (pattern: string, escapeChar: string | undefined, m
   return res;
 };
 
-const TEXT_TYPES = ["single_quote_string", "double_quote_string", "string", "var_string", "natural_string", "regex_string"];
+const TEXT_TYPES = ["single_quote_string", "double_quote_string", "string", "var_string", "natural_string"];
 const isTextType = (type?: string): boolean => TEXT_TYPES.includes(type!);
+
+interface EscapeRules {
+  octal: string;
+  hex: string;
+  // any other char after \ is taken as is
+  chars: Record<string, string>;
+}
+
+const ESCAPE_RULES: Record<Exclude<StringDialect, SqlDialect>, EscapeRules> = {
+  // https://docs.snowflake.com/en/sql-reference/data-types-text
+  Snowflake: {
+    octal: "[0-3][0-7]{2}",
+    hex: "x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}",
+    chars: { "0": "\0", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t" },
+  },
+  // Like in MySQL, but supports codes of chars
+  // Same rules are in Spark: https://spark.apache.org/docs/latest/sql-ref-literals.html
+  Hive: {
+    octal: "[01][0-7]{2}",
+    hex: "u[0-9a-fA-F]{4}",
+    // tip: \% and \_ are not changed, they make sense only for LIKE
+    chars: { "0": "\0", "b": "\b", "n": "\n", "r": "\r", "t": "\t", "Z": "\x1a", "%": "\\%", "_": "\\_" },
+  },
+  // Based on old PostgreSQL where all strings are like E''
+  Redshift: {
+    octal: "[0-3]?[0-7]{1,2}",
+    hex: "x[0-9a-fA-F]{1,2}",
+    chars: { "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t" },
+  },
+};
+
+const unescapeByRules = (str: string, quote: string, { octal, hex, chars }: EscapeRules): string => {
+  const regex = new RegExp(`\\\\(?:(${octal})|(${hex})|([^]))|''|""`, "g");
+  return str.replace(regex, (found: string, octalCode?: string, hexCode?: string, char?: string) => {
+    if (octalCode) {
+      return String.fromCharCode(parseInt(octalCode, 8));
+    }
+    if (hexCode) {
+      return String.fromCharCode(parseInt(hexCode.slice(1), 16));
+    }
+    if (char !== undefined) {
+      return chars[char] ?? char;
+    }
+    return found === quote + quote ? quote : found;
+  });
+};
 
 // tip: parser returns content of string literals with escape sequences like \' or ''
 const unescapeString = (str: string, type: string, { sqlDialect }: Meta): string => {
@@ -201,13 +249,8 @@ const unescapeString = (str: string, type: string, { sqlDialect }: Meta): string
     return str;
   }
   const quote = type === "double_quote_string" || type === "string" ? "\"" : "'";
-  if (sqlDialect === "BigQuery" && str.length >= 4 && str.startsWith(quote + quote) && str.endsWith(quote + quote)) {
-    // triple-quoted string
-    str = str.slice(2, -2);
-  }
-  if (type === "regex_string") {
-    // raw string in BigQuery, like r'\d'
-    return str;
+  if (sqlDialect === "Snowflake" || sqlDialect === "Hive" || sqlDialect === "Redshift") {
+    return unescapeByRules(str, quote, ESCAPE_RULES[sqlDialect]);
   }
   return Utils.ExportUtils.SqlString.unescapeStr(str, sqlDialect, quote);
 };
@@ -321,8 +364,10 @@ const flatizeTernary = (children: OutLogic[], meta: Meta) => {
 };
 
 const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | undefined => {
-  const nameType = expr.name.name[0].type as string;
-  const firstName = expr.name.name[0].value;
+  // tip: for BigQuery parser puts name of function to `schema`
+  const nameExpr = expr.name.name[0] ?? expr.name.schema;
+  const nameType = nameExpr?.type as string;
+  const firstName = nameExpr?.value;
   const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {
@@ -350,9 +395,6 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     } else {
       meta.errors.push(`Unexpected args for func NOT: ${JSON.stringify(expr.args?.value)}`);
     }
-  } else if (nameType === "default" && firstName === "IFNULL") {
-    // const defaultValue = args[1].value;
-    ret = processLogic(expr.args?.value[0], meta, not);
   } else if (nameType === "default") {
     const flatizeArgs = firstName === "IF";
     const args = getArgs();
