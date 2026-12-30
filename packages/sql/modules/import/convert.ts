@@ -278,6 +278,9 @@ const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
 const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
   const [valueSrc] = properties.valueSrc ?? [];
   const [value] = properties.value ?? [];
+  if ((value ?? null) === null) {
+    return undefined;
+  }
   const errors = getRemovalErrors(
     { type: "switch_group", children1: [{ type: "case_group", properties }] },
     fixedCase => (fixedCase.properties?.value?.[0] ?? null) !== null,

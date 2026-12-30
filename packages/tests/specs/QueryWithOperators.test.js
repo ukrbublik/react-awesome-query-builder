@@ -1585,7 +1585,7 @@ describe("query with ops", () => {
       });
       const importCases = (sql, valueSources = ["value", "field", "func"]) => {
         const { tree, errors } = SqlUtils.loadFromSql(sql, withValueSources(valueSources), { database: "TransactSQL" });
-        return { errors, values: tree && Utils.getTree(tree).children1.map(c => c.properties.value[0]) };
+        return { errors, values: tree && Utils.getTree(tree).children1.map(c => c.properties.value[0] ?? null) };
       };
       const argError = "Invalid value of arg String for func Lowercase: No config for field zz";
       for (const [sql, error] of [
@@ -1607,6 +1607,8 @@ describe("query with ops", () => {
       expect(importCases("IF(num = 1, 'x', str)", ["field"])).to.eql({
         errors: ["Constant \"x\" can't be used as a value of CASE"], values: undefined
       });
+      // tip: NULL is a case without a value
+      expect(importCases("IF(num = 1, NULL, 'y')")).to.eql({ errors: [], values: [null, "y"] });
       expect(importCases("IF(num = 1, \"b\", str)", ["field"])).to.eql({ errors: [], values: ["b", "str"] });
     });
 
