@@ -11,6 +11,7 @@ import {
   JsonRuleGroup,
   ValidationError,
   JsonTree,
+  ImmutableTree,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -214,12 +215,6 @@ const resolveEmptyOperator = (
   return undefined;
 };
 
-// Validation of invalid value of function's argument removes it, so the function is not valid anymore, or is called with a default value
-const isArgRemoved = ({ key, args }: ValidationError): boolean => {
-  const argErrors = key === "INVALID_FUNC_ARG_VALUE" ? args?.argErrors as ValidationError[] : [];
-  return argErrors.some(e => !e.fixed || isArgRemoved(e));
-};
-
 // tip: if there is a function at LHS, use its name in the text
 const getValidationErrorText = ({ key, args }: ValidationError): string => {
   const shortArgs = Object.fromEntries(Object.entries(args ?? {}).map(([k, arg]) => {
@@ -229,18 +224,42 @@ const getValidationErrorText = ({ key, args }: ValidationError): string => {
   return Utils.Validation.translateValidation(key, args ? shortArgs : args);
 };
 
+// These errors don't explain the reason
 const GENERAL_VALIDATION_ERRORS = ["EMPTY_QUERY", "EMPTY_CASE", "INCOMPLETE_LHS", "INCOMPLETE_RHS", "INVALID_VALUE_SRC"];
 
-// Returns undefined if validation doesn't remove the item, otherwise returns errors that explain the reason (can be empty)
-const getRemovalErrors = (
-  tree: JsonTree, isKept: (fixedItem: JsonRule | JsonCaseGroup) => boolean, meta: Meta
-): string[] | undefined => {
-  const { fixedTree, allErrors } = Utils.Validation.sanitizeTree(Utils.Import.loadTree(tree), meta.validationConfig!, {
-    forceFix: true, translateErrors: false, includeItemsPositions: false, includeStringifiedItems: false,
+// Fields, functions and types that can't be used in the rule.
+// It should be always an import error, even if setting `showErrorMessage` is on
+const UNUSABLE_OPERAND_ERRORS = [
+  "NO_CONFIG_FOR_FIELD", "NO_CONFIG_FOR_FIELD_VALUE", "NO_CONFIG_FOR_FUNCTION",
+  "CANT_COMPARE_FIELD_WITH_ITSELF", "CANT_COMPARE_FIELD_WITH_FIELD",
+  "INCORRECT_FIELD_TYPE", "INCORRECT_FUNCTION_RETURN_TYPE", "UNSUPPORTED_FUNCTION_FOR_FIELD",
+  "INCORRECT_VALUE_TYPE", "INCORRECT_VALUE_JS_TYPE",
+];
+
+const isUnusableOperandError = ({ key, args }: ValidationError): boolean => (
+  UNUSABLE_OPERAND_ERRORS.includes(key) || !!(args?.argErrors as ValidationError[] | undefined)?.some(isUnusableOperandError)
+);
+
+// Returns undefined if validation keeps the item as is.
+// Otherwise (if the item is removed, or its operand is removed or replaced, eg. with a default value or max allowed value)
+//  returns errors that explain the reason (can be empty)
+const getValidationErrors = (tree: JsonTree, meta: Meta): string[] | undefined => {
+  const origTree = Utils.Import.loadTree(tree);
+  // tip: If setting `showErrorMessage` is on, validation doesn't change bad values, user can see errors and fix values
+  const { fixedTree, allErrors } = Utils.Validation.sanitizeTree(origTree, meta.validationConfig!, {
+    translateErrors: false, includeItemsPositions: false, includeStringifiedItems: false,
   });
   const errors = allErrors.flatMap(item => item.errors);
-  const fixedItem = Utils.getTree(fixedTree).children1?.[0] as JsonRule | JsonCaseGroup | undefined;
-  if (fixedItem && isKept(fixedItem) && !errors.some(isArgRemoved)) {
+  const getOperands = (t: ImmutableTree): any[] | undefined => {
+    const item = Utils.getTree(t).children1?.[0] as JsonRule | JsonCaseGroup | undefined;
+    const { field, value } = (item?.properties ?? {}) as Partial<RuleProperties>;
+    return item && [field, ...(value ?? [])].filter(v => (v ?? null) !== null);
+  };
+  const [origOperands, fixedOperands] = [origTree, fixedTree].map(getOperands);
+  // tip: Without errors value can be only normalized, eg. "1" -> 1 for select field
+  const isChanged = origOperands?.length !== fixedOperands?.length
+    || !!errors.length && JSON.stringify(origOperands) !== JSON.stringify(fixedOperands);
+  if (!isChanged && !errors.some(isUnusableOperandError)) {
     return undefined;
   }
   return errors.filter(({ key }) => !GENERAL_VALIDATION_ERRORS.includes(key)).map(getValidationErrorText);
@@ -248,7 +267,7 @@ const getRemovalErrors = (
 
 const isFieldOrFunc = (valueSrc?: ValueSource | null): boolean => valueSrc === "field" || valueSrc === "func";
 
-// Validation would silently remove a rule with a field or function that can't be used in it.
+// Validation would silently remove or change a rule with a field or function that can't be used in it.
 // Returns text of an error
 const validateRuleOperands = (rule: JsonRule, meta: Meta): string | undefined => {
   const config = meta.validationConfig!;
@@ -258,7 +277,7 @@ const validateRuleOperands = (rule: JsonRule, meta: Meta): string | undefined =>
   if (!hasFieldConfig || fieldSrc !== "func" && !valueSrc?.some(isFieldOrFunc)) {
     return undefined;
   }
-  const errors = getRemovalErrors({ type: "group", children1: [rule] }, () => true, meta);
+  const errors = getValidationErrors({ type: "group", children1: [rule] }, meta);
   if (!errors || errors.length) {
     return errors?.[0];
   }
@@ -274,11 +293,7 @@ const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string 
   if (!isFieldOrFunc(valueSrc)) {
     return undefined;
   }
-  const errors = getRemovalErrors(
-    { type: "switch_group", children1: [{ type: "case_group", properties }] },
-    fixedCase => (fixedCase.properties?.value?.[0] ?? null) !== null,
-    meta
-  );
+  const errors = getValidationErrors({ type: "switch_group", children1: [{ type: "case_group", properties }] }, meta);
   if (!errors || errors.length) {
     return errors?.[0];
   }
