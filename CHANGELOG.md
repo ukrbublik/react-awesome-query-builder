@@ -9,6 +9,7 @@
     - Strings with escaped quotes and backslashes are unescaped on import from SQL
     - `LIKE` patterns without wildcards are imported as `equal` / `not_equal`
     - Added `escapeStr()`, `canEscapeStr()` and `unescapeStr()` to `Utils.ExportUtils.SqlString`. `unescapeLike()` now expects a string processed with `unescapeStr()`
+  - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
 - 6.7.0
   - Updated `i18next` to 26.3.4 to address GHSA-6jcc-5g8w-32mx (issue #1332). Consumers of `Utils.i18n` should note that i18next v26 requires TypeScript 5+ for type support and removes legacy translation formats and options (see the [i18next migration guide](https://www.i18next.com/misc/migration-guide)).
   - Added `price` widget based on `react-number-format` (PR #1206) (issue #1025)

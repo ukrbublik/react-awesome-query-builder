@@ -205,9 +205,8 @@ describe("query with conjunction", () => {
   describe("should handle NOT in ElasticSearch", () => {
     const num2 = { "term": { "num": 2 } };
     const login = { "term": { "login": "ukrbublik" } };
-    const yellow = { "term": { "color": "yellow" } };
-    const green = { "term": { "color": "green" } };
-    const notIn = { "bool": { "must_not": [ yellow, green ] } };
+    const anyIn = { "terms": { "color": [ "yellow", "green" ] } };
+    const notIn = { "bool": { "must_not": anyIn } };
 
     const selectGroup = (conjunction, operator, values) => ({
       type: "group",
@@ -273,7 +272,7 @@ describe("query with conjunction", () => {
         elasticSearch: {
           "bool": {
             "should": [
-              { "bool": { "must_not": [ yellow, green ] } },
+              { "bool": { "must_not": [ anyIn ] } },
               { "bool": { "must_not": [ num2 ] } },
             ]
           }
