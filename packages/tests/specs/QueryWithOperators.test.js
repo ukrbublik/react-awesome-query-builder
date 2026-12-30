@@ -570,6 +570,74 @@ describe("query with ops", () => {
       });
     });
 
+    describe("custom elasticSearchFormatValue formats values one by one", () => {
+      const withKeywordFormatter = (config) => ({
+        ...config,
+        widgets: {
+          ...config.widgets,
+          multiselect: {
+            ...config.widgets.multiselect,
+            elasticSearchFormatValue: (queryType, values, op, field) => ({ [field + ".keyword"]: values[0] }),
+          },
+        },
+      });
+      const yellow = { "term": { "color.keyword": "yellow" } };
+      const green = { "term": { "color.keyword": "green" } };
+
+      describe("1 value", () => {
+        export_checks([configs.with_all_types, withKeywordFormatter], group("AND", [ listRule("color", "select_any_in", ["yellow"]) ]), "default", {
+          elasticSearch: { "bool": { "must": [ yellow ] } },
+        });
+      });
+
+      describe("2 values", () => {
+        export_checks([configs.with_all_types, withKeywordFormatter], group("AND", [
+          listRule("color", "select_any_in", ["yellow", "green"]),
+          listRule("color", "select_not_any_in", ["yellow", "green"]),
+        ]), "default", {
+          elasticSearch: {
+            "bool": {
+              "must": [
+                { "bool": { "should": [ yellow, green ] } },
+                { "bool": { "must_not": { "bool": { "should": [ yellow, green ] } } } },
+              ]
+            }
+          },
+        });
+      });
+    });
+
+    describe("overridden elasticSearchQueryType keeps meaning of operator", () => {
+      const withMatch = (config) => ({
+        ...config,
+        operators: {
+          ...config.operators,
+          select_any_in: { ...config.operators.select_any_in, elasticSearchQueryType: "match" },
+          multiselect_contains: { ...config.operators.multiselect_contains, elasticSearchQueryType: "match" },
+          multiselect_equals: { ...config.operators.multiselect_equals, elasticSearchQueryType: "match" },
+        },
+      });
+      const matches = (field) => [ { "match": { [field]: "yellow" } }, { "match": { [field]: "green" } } ];
+
+      export_checks([configs.with_all_types, withMatch], group("OR", [
+        listRule("color", "select_any_in", ["yellow", "green"]),
+        listRule("color", "select_not_any_in", ["yellow", "green"]),
+        listRule("multicolor", "multiselect_contains", ["yellow", "green"]),
+        listRule("multicolor", "multiselect_equals", ["yellow", "green"]),
+      ]), "default", {
+        elasticSearch: {
+          "bool": {
+            "should": [
+              { "bool": { "should": matches("color") } },
+              { "bool": { "must_not": { "bool": { "should": matches("color") } } } },
+              { "bool": { "should": matches("multicolor") } },
+              { "bool": { "must": matches("multicolor") } },
+            ]
+          }
+        },
+      });
+    });
+
     describe("empty selection is ignored", () => {
       export_checks([configs.with_all_types], group("AND", [ listRule("color", "select_any_in", []), numRule ]), "default", {
         elasticSearch: { "bool": { "must": [ num2 ] } },

@@ -225,6 +225,10 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
     return undefined;
   }
 }
+
+// Operators that match any of the selected values, regardless of `elasticSearchQueryType`
+const matchAnyOperators = ["select_any_in", "multiselect_contains"];
+
 /**
  * Handles the building of the group portion of the DSL
  *
@@ -278,6 +282,12 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
     return undefined;
   }
 
+  const matchAny = queryType === "terms" || matchAnyOperators.includes(op);
+  if (listValues && queryType === "terms" && typeof elasticSearchFormatValue === "function") {
+    // Custom formatter formats values one by one, so its result is not suitable for "terms"
+    queryType = "term";
+  }
+
   const buildClause = (clauseValue) => {
     const parameters = typeof elasticSearchFormatValue === "function"
       ? elasticSearchFormatValue(queryType, clauseValue, op, fieldName, config)
@@ -288,9 +298,9 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
 
   let clause;
   if (listValues && queryType !== "terms") {
-    // Only "terms" accepts a list. For other query types every selected value should match
+    // Only "terms" accepts a list
     const clauses = listValues.map(val => buildClause([val]));
-    clause = clauses.length === 1 ? clauses[0] : { bool: { must: clauses } };
+    clause = clauses.length === 1 ? clauses[0] : { bool: { [matchAny ? "should" : "must"]: clauses } };
   } else {
     clause = buildClause(listValues ?? value);
   }
