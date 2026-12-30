@@ -1834,6 +1834,46 @@ describe("query with ops", () => {
       expect(kept.nonFixedErrors.length).to.equal(1);
     });
 
+    it("constant is reported if validation changes it", () => {
+      const score = { fieldSettings: { min: 0, max: 10 } };
+      const withFields = (showErrorMessage) => {
+        const conf = withScore(score, { showErrorMessage, caseValueField: { type: "number", fieldSettings: { max: 10 } } });
+        conf.fields.code = { type: "text", fieldSettings: { maxLength: 3 } };
+        conf.fields.level = { type: "number", fieldSettings: { max: 10, defaultValue: 1 } };
+        conf.fields.custom = { type: "number", fieldSettings: { validateValue: (v) => v < 5 ? null : { error: "Too big", fixedValue: 4 } } };
+        conf.fields.colors = { type: "multiselect", fieldSettings: { listValues: ["red", "green"] } };
+        return conf;
+      };
+      const lengthError = "Value abcde should have max length 3 but got 5";
+      for (const [cond, error, kept] of [
+        ["11 > score", "Value 11 should be from 0 to 10", "score < 11"],
+        ["score < 11", "Value 11 should be from 0 to 10", "score < 11"],
+        ["-1 < score", "Value -1 should be from 0 to 10", "score > -1"],
+        ["score BETWEEN 1 AND 11", "Value 11 should be from 0 to 10", "score BETWEEN 1 AND 11"],
+        ["'abcde' = code", lengthError, "code = 'abcde'"],
+        ["code <> 'abcde'", lengthError, "code <> 'abcde'"],
+        ["level = 11", "Value 11 should be less than or equal to 10", "level = 11"],
+        ["5 = custom", "Too big", "custom = 5"],
+        ["num BETWEEN 5 AND 1", "Invalid range", "num BETWEEN 5 AND 1"],
+      ]) {
+        const sql = `num = 1 AND ${cond}`;
+        const changed = loadWith(withFields(false), sql);
+        expect(changed, cond).to.eql({ errors: [error], sql: "num = 1", nonFixedErrors: [] });
+        // tip: with this setting the constant is not changed, and user can see the error
+        const visible = loadWith(withFields(true), sql);
+        expect(visible.errors, cond).to.eql([]);
+        expect(visible.sql, cond).to.equal(`(num = 1 AND ${kept})`);
+        expect(visible.nonFixedErrors.length, cond).to.equal(1);
+      }
+      for (const sql of ["10 >= score", "score BETWEEN 0 AND 10", "code = 'abc'", "level = 10", "custom = 4", "num BETWEEN 1 AND 5"]) {
+        expect(loadWith(withFields(false), sql).errors, sql).to.eql([]);
+      }
+      // value of a case
+      const importCases = (sql) => SqlUtils.loadFromSql(sql, withFields(false), { database: "MySQL" }).errors;
+      expect(importCases("IF(num = 1, 10, 5)")).to.eql([]);
+      expect(importCases("IF(num = 1, 11, 5)")).to.eql(["Value 11 should be less than or equal to 10"]);
+    });
+
     it("condition that can't be used in a rule is reported", () => {
       for (const [cond, error] of [
         ["1 = 1", "Left side of operator = should be a field or function, but got 1"],
