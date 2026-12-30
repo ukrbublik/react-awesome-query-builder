@@ -5,6 +5,9 @@ on:
     types: [published]
   workflow_dispatch:
 
+permissions:
+  contents: write # push to gh-pages branch
+
 jobs:
   run:
     runs-on: ubuntu-latest

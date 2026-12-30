@@ -550,6 +550,59 @@ describe("query with !group", () => {
 
 //////////////////////////////////////////////////////////////////////////////////////////
 
+describe("query with !group (when group mode is struct)", () => {
+  const with_fields = (BasicConfig) => {
+    const subfields = { a: { type: "number" }, b: { type: "number" } };
+    return {
+      ...BasicConfig,
+      fields: {
+        num: { type: "number" },
+        results: { type: "!group", mode: "struct", subfields },
+        cars: {
+          type: "!group",
+          mode: "array",
+          subfields: {
+            year: { type: "number" },
+            engine: { type: "!group", mode: "struct", subfields },
+          },
+        },
+      },
+    };
+  };
+  const eq = (field, value = 1) => ({ "==": [{ var: field }, value] });
+
+  describe("should keep brackets around group in SpEL", () => {
+    for (const [logic, spel] of [
+      [
+        { and: [eq("num"), { or: [eq("results.a"), eq("results.b")] }] },
+        "(num == 1 && (results.a == 1 || results.b == 1))",
+      ],
+      [
+        { or: [eq("num"), { and: [eq("results.a"), eq("results.b")] }] },
+        "(num == 1 || (results.a == 1 && results.b == 1))",
+      ],
+      [
+        { and: [eq("num"), { "!": { or: [eq("results.a"), eq("results.b")] } }] },
+        "(num == 1 && !(results.a == 1 || results.b == 1))",
+      ],
+      [
+        { and: [eq("num"), { some: [{ var: "cars" }, { and: [eq("year"), { or: [eq("engine.a"), eq("engine.b")] }] }] }] },
+        "(num == 1 && cars.?[year == 1 && (engine.a == 1 || engine.b == 1)].size() > 0)",
+      ],
+      // no redundant brackets
+      [
+        { and: [eq("num"), { some: [{ var: "cars" }, { or: [eq("year"), eq("year", 2)] }] }] },
+        "(num == 1 && cars.?[year == 1 || year == 2].size() > 0)",
+      ],
+    ]) {
+      describe(spel, () => {
+        export_checks(with_fields, logic, "JsonLogic", { logic, spel });
+        export_checks(with_fields, spel, "SpEL", { logic, spel });
+      });
+    }
+  });
+});
+
 describe("query with nested !group", () => {
 
   describe("with one group rule", () => {
