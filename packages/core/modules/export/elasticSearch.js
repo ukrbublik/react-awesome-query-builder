@@ -123,7 +123,8 @@ function determineOccurrence(combinator, not) {
     // -- AND
 
   case "OR":
-    return not ? "should_not" : "should";
+    // tip: "should_not" doesn't exist in ES. NOT (a OR b) == NOT a AND NOT b
+    return not ? "must_not" : "should";
     // -- OR
 
   case "NOT":
@@ -312,6 +313,19 @@ function buildEsGroup(children, conjunction, not, recursiveFxn, config, syntax) 
   const result = childrenArray.map((c) => recursiveFxn(c, config, syntax)).filter(v => v !== undefined);
   if (!result.length)
     return undefined;
+  if (not && conjunction === "AND" && result.length > 1) {
+    // NOT (a AND b) == NOT a OR NOT b
+    // tip: "must_not" with several clauses means NOT (a OR b)
+    return {
+      bool: {
+        should: result.map(r => ({
+          bool: {
+            must_not: [r].flat(Infinity)
+          }
+        }))
+      }
+    };
+  }
   const resultFlat = result.flat(Infinity);
   return {
     bool: {
