@@ -1179,6 +1179,53 @@ describe("query with ops", () => {
       });
     }
 
+    describe("check for empty value if operators are restricted", () => {
+      const loadWithOps = (sql, field, operators, settings = {}) => {
+        const config = configs.with_all_types(BasicConfig);
+        const { tree, errors } = SqlUtils.loadFromSql(sql, {
+          ...config,
+          fields: { ...config.fields, [field]: { ...config.fields[field], operators } },
+          settings: { ...config.settings, ...settings },
+        });
+        if (!tree) {
+          return errors;
+        }
+        expect(errors, sql).to.eql([]);
+        const { properties: { not }, children1: [rule] } = Utils.getTree(tree);
+        expect(rule.type).to.equal("rule");
+        return [not ? "NOT" : "", rule.properties.operator];
+      };
+      const nullOps = ["is_null", "is_not_null"];
+
+      for (const func of ["IFNULL", "COALESCE"]) {
+        it(`${func} is not converted to a check for NULL for text`, () => {
+          for (const op of ["=", "<>"]) {
+            const opKey = op === "=" ? "is_empty" : "is_not_empty";
+            for (const not of ["", "NOT "]) {
+              const errors = [`Operator ${opKey} is not supported for field str`];
+              const sql = `${not}${func}(str, '') ${op} ''`;
+              expect(loadWithOps(sql, "str", ["equal", ...nullOps]), sql).to.eql(errors);
+              expect(loadWithOps(`SELECT IF(${sql}, 'a', 'b')`, "str", ["equal", ...nullOps]), sql).to.eql(errors);
+            }
+          }
+        });
+        it(`${func} uses reversed operator if only it is allowed`, () => {
+          expect(loadWithOps(`${func}(str, '') = ''`, "str", ["is_not_empty"])).to.eql(["NOT", "is_not_empty"]);
+          expect(loadWithOps(`${func}(str, '') <> ''`, "str", ["is_empty"])).to.eql(["NOT", "is_empty"]);
+          for (const reverseOperatorsForNot of [true, false]) {
+            const settings = { reverseOperatorsForNot };
+            expect(loadWithOps(`NOT ${func}(str, '') = ''`, "str", ["is_not_empty"], settings)).to.eql(["", "is_not_empty"]);
+            expect(loadWithOps(`NOT ${func}(str, '') = ''`, "str", ["is_empty"], settings)).to.eql(["NOT", "is_empty"]);
+          }
+        });
+        it(`${func} is a check for NULL if value can't be an empty string`, () => {
+          expect(loadWithOps(`${func}(num, '') = ''`, "num", nullOps)).to.eql(["", "is_null"]);
+          expect(loadWithOps(`${func}(num, '') <> ''`, "num", nullOps)).to.eql(["", "is_not_null"]);
+          expect(loadWithOps(`${func}(num, '') = ''`, "num", ["equal"])).to.eql(["Operator is_null is not supported for field num"]);
+        });
+      }
+    });
+
     it("SELECT is used only if there is no WHERE", () => {
       const { tree, errors } = load("SELECT num = 5 FROM t WHERE num = CAST('1' AS INT)");
       expect(tree).to.equal(undefined);

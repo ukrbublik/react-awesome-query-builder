@@ -15,10 +15,12 @@
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
     - Comparison with an operand that can't be imported (eg. unknown function, `CAST()`) is skipped with an import error instead of creating an incomplete rule
     - `IFNULL(field, value)` causes an import error. Before, `value` was ignored. `IFNULL(field, '') = ''` is imported as "Is empty", same as `COALESCE(field, '') = ''`
+    - `COALESCE(field, '') = ''` causes an import error if operator "Is empty" is not allowed for the text field. Before, it was replaced by validation with "Is null", which doesn't match an empty string
     - If the condition in `WHERE` can't be imported, an expression from `SELECT` is no longer imported instead
     - Fixed a crash on import of any function with `database: "BigQuery"`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`
+  - Fixed lost brackets around `!group` with `mode: "struct"` on export to SpEL. Eg. `num == 1 && (results.a == 1 || results.b == 1)` was exported without the inner brackets
   - Fixed import of `NOT` from SpEL and JsonLogic if the reversed operator is not allowed for the field (or missing in config). Eg. `!(num == 2)` was converted to `num != 2` and then removed by validation
   - Fixed lost `NOT` before a range inside `AND`/`OR` on import from SpEL, eg. `a == 1 && !(num >= 1 && num <= 5)`
   - Fixed import from SpEL if only the reversed operator is allowed for the field. Eg. `!(num >= 1 && num <= 5)` was removed by validation if `not_between` is allowed, but `between` is not

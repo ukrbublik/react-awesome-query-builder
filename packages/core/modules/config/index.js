@@ -69,11 +69,16 @@ const conjunctions = {
       }
       return ret;
     },
-    spelFormatConj: (children, conj, not, omitBrackets) => {
+    spelFormatConj: function (children, conj, not, omitBrackets) {
       if (not) omitBrackets = false;
-      return children.size > 1
-        ? (not ? "!" : "") + (omitBrackets ? "" : "(") + children.join(" " + "||" + " ") + (omitBrackets ? "" : ")")
-        : (not ? "!(" : "") + children.first() + (not ? ")" : "");
+      let ret = children.size > 1 ? children.join(" " + "||" + " ") : children.first();
+      if ((children.size > 1 || not) && !omitBrackets) {
+        ret = children.size > 1 ? `(${ret})` : this.utils.wrapWithBrackets(ret);
+      }
+      if (not) {
+        ret = "!" + ret;
+      }
+      return ret;
     },
   },
 };
