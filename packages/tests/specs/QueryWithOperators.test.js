@@ -3,6 +3,7 @@ import * as inits from "../support/inits";
 import { export_checks } from "../support/utils";
 import { Utils } from "@react-awesome-query-builder/core";
 import { BasicConfig } from "@react-awesome-query-builder/ui";
+import { SqlUtils } from "@react-awesome-query-builder/sql";
 import { expect } from "chai";
 
 
@@ -611,6 +612,29 @@ describe("query with ops", () => {
     });
   });
 
+  describe("operands that can't be imported from SQL", () => {
+    const funcErrors = ["Unexpected func: FOO()", "Unexpected arg: FOO()"];
+    for (const [sql, errors] of [
+      ["num = FOO(1)", funcErrors],
+      ["num BETWEEN FOO(1) AND 5", funcErrors],
+      ["num = CAST('1' AS INT)", ["Unexpected logic type cast"]],
+      ["num BETWEEN CAST('1' AS INT) AND 5", ["Unexpected logic type cast"]],
+      ["num BETWEEN 1 AND CAST('5' AS INT)", ["Unexpected logic type cast"]],
+      ["color IN ('yellow', CAST('green' AS CHAR))", ["Unexpected logic type cast"]],
+      ["color NOT IN ('yellow', CAST('green' AS CHAR))", ["Unexpected logic type cast"]],
+      ["NOT (CAST('1' AS CHAR))", ["Unexpected logic type cast"]],
+      ["LOWER(CAST(str AS CHAR)) = 'a'", ["Unexpected logic type cast"]],
+      ["num = -num", ["Unexpected unary operator -"]],
+      ["num BETWEEN 1 AND FOO(5)", funcErrors],
+      ["color IN ('yellow', FOO(1))", ["Only list of values of one type is supported, but got (yellow, FOO())"]],
+    ]) {
+      describe(sql, () => {
+        export_checks([configs.with_all_types], sql, "SQL", { sql: undefined }, errors);
+        export_checks([configs.with_all_types], `num = 1 AND ${sql}`, "SQL", { sql: "num = 1" }, errors);
+      });
+    }
+  });
+
   describe("LIKE escape", () => {
     export_checks([configs.with_all_types], "str LIKE '%h\\%\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\%\\_h%'",
@@ -847,6 +871,43 @@ describe("query with ops", () => {
     export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], "str LIKE '%h\\\\%\\\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\\\%\\\\_h%'",
       "spel": "str.contains('h%_h')"
+    });
+  });
+
+  describe("import of unsupported SQL expressions", () => {
+    const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
+    const getRule = (sql, options) => {
+      const { tree, errors } = load(sql, options);
+      expect(errors, sql).to.eql([]);
+      const { field, operator, value } = Utils.getTree(tree).children1[0].properties;
+      return [field, operator, ...value];
+    };
+
+    for (const database of ["Sqlite", "BigQuery"]) {
+      it(`${database}: fallback value of IFNULL is not ignored`, () => {
+        for (const sql of ["IFNULL(num, CAST(1 AS INTEGER)) = 1", "IFNULL(num, 1) = 1", "IFNULL(num, 0) = 0", "IFNULL(str, 'a') <> ''", "IFNULL(num) = 1"]) {
+          for (const query of [sql, `NOT ${sql}`]) {
+            const { tree, errors } = load(query, { database });
+            expect(tree, query).to.equal(undefined);
+            expect(errors, query).to.not.eql([]);
+          }
+        }
+      });
+      it(`${database}: IFNULL can be used instead of COALESCE to check for empty value`, () => {
+        for (const func of ["IFNULL", "COALESCE"]) {
+          expect(getRule(`${func}(str, '') = ''`, { database })).to.eql(["str", "is_empty"]);
+          expect(getRule(`${func}(str, '') <> ''`, { database })).to.eql(["str", "is_not_empty"]);
+        }
+      });
+    }
+
+    it("SELECT is used only if there is no WHERE", () => {
+      const { tree, errors } = load("SELECT num = 5 FROM t WHERE num = CAST('1' AS INT)");
+      expect(tree).to.equal(undefined);
+      expect(errors).to.not.eql([]);
+      expect(getRule("SELECT num = 5 FROM t WHERE num = 1")).to.eql(["num", "equal", 1]);
+      expect(getRule("SELECT COUNT(str) FROM t WHERE num = 1")).to.eql(["num", "equal", 1]);
+      expect(getRule("SELECT num = 5 FROM t")).to.eql(["num", "equal", 5]);
     });
   });
 

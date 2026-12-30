@@ -47,14 +47,18 @@ export const convertToTree = (
   return res;
 };
 
-const convertTernary = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonSwitchGroup => {
+const convertTernary = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonSwitchGroup | undefined => {
   const { ternaryChildren } = logic;
   const cases = (ternaryChildren ?? []).map(([cond, val]) => {
     return buildCase(cond, val, conv, config, meta, logic);
-  }) as JsonCaseGroup[];
+  });
+  if (cases.some(c => !c) || meta.errors.length) {
+    // tip: Omitting a single case, or a part of its condition, would change the result, so skip the entire expression. Errors are already reported
+    return undefined;
+  }
   return {
     type: "switch_group",
-    children1: cases,
+    children1: cases as JsonCaseGroup[],
   };
 };
 
@@ -63,12 +67,9 @@ const buildCase = (cond: OutLogic | undefined, val: OutLogic, conv: Conv, config
 
   let caseI: JsonCaseGroup | undefined;
   if (cond) {
-    caseI = convertToTree(cond, conv, config, meta, parentLogic, true) as JsonCaseGroup;
-    if (caseI && caseI.type) {
+    caseI = convertToTree(cond, conv, config, meta, parentLogic, true) as JsonCaseGroup | undefined;
+    if (caseI) {
       caseI.type = "case_group";
-    } else {
-      meta.errors.push(`Unexpected case: ${JSON.stringify(caseI)}`);
-      caseI = undefined;
     }
   } else {
     caseI = {
@@ -77,22 +78,27 @@ const buildCase = (cond: OutLogic | undefined, val: OutLogic, conv: Conv, config
     };
   }
 
-  if (caseI) {
-    caseI.properties = {
-      ...caseI.properties,
-      ...valProperties,
-    };
+  if (!caseI || !valProperties) {
+    return undefined;
   }
+
+  caseI.properties = {
+    ...caseI.properties,
+    ...valProperties,
+  };
 
   return caseI;
 };
 
-const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: OutLogic, parentLogic?: OutLogic): CaseGroupProperties => {
+const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: OutLogic, parentLogic?: OutLogic): CaseGroupProperties | undefined => {
   const caseValueFieldConfig = Utils.ConfigUtils.getFieldConfig(config, "!case_value") as FieldConfigExt;
   const widget = caseValueFieldConfig?.mainWidget!;
   const widgetConfig = config.widgets[widget] as BaseWidget;
-  const convVal = convertArg(val, conv, config, meta, parentLogic)!;
-  if (convVal && convVal.valueSrc === "value") {
+  const convVal = convertArg(val, conv, config, meta, parentLogic);
+  if (!convVal) {
+    return undefined;
+  }
+  if (convVal.valueSrc === "value") {
     // @ts-ignore
     convVal.valueType = (widgetConfig.type || caseValueFieldConfig.type || convVal.valueType);
   }
@@ -105,10 +111,14 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
   return valProperties;
 };
 
-const convertConj = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonGroup => {
+const convertConj = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonGroup | undefined => {
   const { conj, children } = logic;
   const conjunction = conv.conjunctions[conj!];
   const convChildren = (children || []).map(a => convertToTree(a, conv, config, meta, logic)).filter(c => !!c) as JsonGroup[];
+  if (children?.length && !convChildren.length) {
+    // nothing can be converted, errors are already reported
+    return undefined;
+  }
   const res: JsonGroup = {
     type: "group",
     properties: {
@@ -221,7 +231,12 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     return undefined;
   }
 
-  const [left, ...right] = (convChildren || []).filter(c => !!c);
+  if (convChildren?.some(c => !c)) {
+    // tip: Rule without one of operands is incomplete and will be removed by validation. Errors are already reported
+    return undefined;
+  }
+
+  const [left, ...right] = convChildren || [];
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -318,6 +333,10 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       value: field,
     };
   } else if (logic?.children && logic._type === "expr_list") {
+    if (!logic.values) {
+      meta.errors.push(`Only list of values of one type is supported, but got (${logic.children.map(ch => String(ch.value ?? ch.field ?? getLogicDescr(ch))).join(", ")})`);
+      return undefined;
+    }
     return {
       valueSrc: "value",
       valueType: "multiselect",

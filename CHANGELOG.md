@@ -3,6 +3,12 @@
   - Fixed lost `NOT` on import from SQL: `NOT LIKE 'abc%'`, `NOT LIKE '%abc'`, and `NOT` applied to a single condition inside `AND`/`OR`. `NOT` applied to conditions on fields of one group is no longer doubled
   - Fixed export of groups with NOT to ElasticSearch: `NOT (a OR b)` used unsupported `should_not`, `NOT (a AND b)` was exported as `NOT (a OR b)` (issues #830, #723)
   - Fixed search in select, multiselect and tree select widgets of AntDesign, MUI, Material-UI and Fluent UI for list values with numeric titles (issue #1249)
+  - Import from SQL reports expressions that can't be imported instead of changing their meaning
+    - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
+    - Comparison with an operand that can't be imported (eg. unknown function, `CAST()`) is skipped with an import error instead of creating an incomplete rule
+    - `IFNULL(field, value)` causes an import error. Before, `value` was ignored. `IFNULL(field, '') = ''` is imported as "Is empty", same as `COALESCE(field, '') = ''`
+    - If the condition in `WHERE` can't be imported, an expression from `SELECT` is no longer imported instead
+    - Fixed a crash on import of any function with `database: "BigQuery"`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`
   - Fixed import of `NOT` from SpEL and JsonLogic if the reversed operator is not allowed for the field (or missing in config). Eg. `!(num == 2)` was converted to `num != 2` and then removed by validation
