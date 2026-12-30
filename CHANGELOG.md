@@ -1,5 +1,6 @@
 # Changelog
 - 6.7.1
+  - Fixed lost `NOT` on import from SQL: `NOT LIKE 'abc%'`, `NOT LIKE '%abc'`, and `NOT` applied to a single condition inside `AND`/`OR`. `NOT` applied to conditions on fields of one group is no longer doubled
   - Fixed export of groups with NOT to ElasticSearch: `NOT (a OR b)` used unsupported `should_not`, `NOT (a AND b)` was exported as `NOT (a OR b)` (issues #830, #723)
   - Fixed search in select, multiselect and tree select widgets of AntDesign, MUI, Material-UI and Fluent UI for list values with numeric titles (issue #1249)
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)

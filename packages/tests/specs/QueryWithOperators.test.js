@@ -499,6 +499,118 @@ describe("query with ops", () => {
     });
   });
 
+  describe("NOT in SQL", () => {
+    // [sql, expected sql, expected sql if `reverseOperatorsForNot` is true]
+    const cases = [
+      ["str NOT LIKE 'abc%'", "NOT (str LIKE 'abc%')"],
+      ["str NOT LIKE '%abc'", "NOT (str LIKE '%abc')"],
+      ["str NOT LIKE '%abc%'", "str NOT LIKE '%abc%'"],
+      ["NOT (str LIKE 'abc%')", "NOT (str LIKE 'abc%')"],
+      ["NOT (str NOT LIKE 'abc%')", "str LIKE 'abc%'"],
+      ["num = 1 AND str NOT LIKE 'abc%'", "(num = 1 AND NOT (str LIKE 'abc%'))"],
+      ["num = 1 AND NOT (str LIKE 'abc%')", "(num = 1 AND NOT (str LIKE 'abc%'))"],
+      ["num = 1 AND NOT (str NOT LIKE 'abc%')", "(num = 1 AND str LIKE 'abc%')"],
+      ["NOT (num = 2)", "NOT (num = 2)", "num <> 2"],
+      ["num = 1 AND NOT (num = 2)", "(num = 1 AND NOT (num = 2))", "(num = 1 AND num <> 2)"],
+      ["num = 1 AND NOT (str LIKE '%abc%')", "(num = 1 AND NOT (str LIKE '%abc%'))", "(num = 1 AND str NOT LIKE '%abc%')"],
+      ["num = 1 AND NOT (num = 2 OR str = 'a')", "(num = 1 AND NOT (num = 2 OR str = 'a'))"],
+      ["NOT (LOWER(str) = 'a')", "NOT (LOWER(str) = 'a')", "LOWER(str) <> 'a'"],
+    ];
+    const with_array_group = (BasicConfig) => ({
+      ...BasicConfig,
+      fields: {
+        num: { type: "number" },
+        cars: {
+          type: "!group",
+          mode: "array",
+          subfields: {
+            year: { type: "number" },
+            vendor: { type: "text" },
+          },
+        },
+      },
+    });
+    for (const [sql, expected, expectedReversed] of cases) {
+      describe(sql, () => {
+        export_checks([configs.with_all_types, configs.with_funcs], sql, "SQL", { sql: expected });
+      });
+      describe(`${sql} with reverseOperatorsForNot`, () => {
+        export_checks([configs.with_all_types, configs.with_funcs, configs.with_reverse_operators], sql, "SQL", { sql: expectedReversed ?? expected });
+      });
+    }
+
+    describe("with reverseOperatorsForNot if reversed operator can't be used", () => {
+      const with_equal_only = (BasicConfig) => ({
+        ...BasicConfig,
+        fields: {
+          ...BasicConfig.fields,
+          num: { ...BasicConfig.fields.num, operators: ["equal"] },
+        },
+      });
+      const without_not_equal = (BasicConfig) => {
+        const { not_equal: _, ...operators } = BasicConfig.operators;
+        return { ...BasicConfig, operators };
+      };
+      for (const [name, configFn] of Object.entries({ with_equal_only, without_not_equal })) {
+        const configFns = [configs.with_all_types, configs.with_reverse_operators, configFn];
+        for (const [sql, expected] of [
+          ["NOT (num = 2)", "NOT (num = 2)"],
+          ["str LIKE '%a%' AND NOT (num = 2)", "(str LIKE '%a%' AND NOT (num = 2))"],
+        ]) {
+          describe(`${name}: ${sql}`, () => {
+            export_checks(configFns, sql, "SQL", { sql: expected });
+          });
+        }
+      }
+    });
+
+    describe("group of fields", () => {
+      const sql = "NOT (results.slider = 22 AND results.stock = true)";
+      export_checks([configs.with_struct_and_group], sql, "SQL", { sql });
+    });
+
+    describe("one of conditions on fields of one group", () => {
+      const cars = { "var": "cars" };
+      const year = { "var": "year" };
+      const vendor = { "var": "vendor" };
+      for (const [sql, having, spel] of [
+        [
+          "NOT (cars.year = 1) AND cars.vendor = 'x'",
+          { "and": [ { "!": { "==": [ year, 1 ] } }, { "==": [ vendor, "x" ] } ] },
+          "cars.?[!(year == 1) && vendor == 'x'].size() > 0",
+        ],
+        [
+          "cars.vendor NOT LIKE 'a%' OR cars.year = 1",
+          undefined, // `starts_with` is not supported in JsonLogic
+          "cars.?[!(vendor.startsWith('a')) || year == 1].size() > 0",
+        ],
+        [
+          "NOT (NOT (cars.year = 1) AND NOT (cars.vendor = 'x'))",
+          { "!": { "and": [ { "!": { "==": [ year, 1 ] } }, { "!": { "==": [ vendor, "x" ] } } ] } },
+          "cars.?[!(!(year == 1) && !(vendor == 'x'))].size() > 0",
+        ],
+      ]) {
+        describe(sql, () => {
+          export_checks([with_array_group], sql, "SQL", {
+            ...(having ? { logic: { "and": [ { "some": [ cars, having ] } ] } } : {}),
+            spel,
+          });
+        });
+      }
+
+      describe("struct mode", () => {
+        const sql = "(NOT (results.slider = 22) AND results.stock = true)";
+        export_checks([configs.with_struct_and_group], sql, "SQL", { sql });
+      });
+
+      describe("different groups are not joined", () => {
+        export_checks([with_array_group], "NOT (cars.year = 1) AND num = 2", "SQL", {
+          sql: "(NOT (cars.year = 1) AND num = 2)",
+        });
+      });
+    });
+  });
+
   describe("LIKE escape", () => {
     export_checks([configs.with_all_types], "str LIKE '%h\\%\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\%\\_h%'",

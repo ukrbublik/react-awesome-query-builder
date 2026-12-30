@@ -38,8 +38,10 @@ export const convertToTree = (
     res = groupToMaybeRuleGroup(res, config);
   }
 
-  if (returnGroup && res && res.type != "group" && res.type != "switch_group") {
-    res = wrapInDefaultConj(res, config, logic.not);
+  // tip: rule can't have `not`, so should be wrapped in group. Groups already have own `not`
+  const needWrapWithNot = res?.type === "rule" && !!logic.not;
+  if (res && (needWrapWithNot || returnGroup && res.type != "group" && res.type != "switch_group")) {
+    res = wrapInDefaultConj(res as JsonAnyRule, config, needWrapWithNot);
   }
 
   return res;
@@ -137,6 +139,11 @@ const getCommonGroupField = (fields: string[], config: Config): string | undefin
 
 const groupToMaybeRuleGroup = (grp: JsonGroup, config: Config): JsonRuleGroup | JsonGroup => {
   const fields = (grp.children1 ?? [])
+    .map(ch => {
+      // tip: rule with NOT is wrapped in group, see `convertToTree`
+      const children = ch.type === "group" ? (ch.children1 as JsonAnyRule[] | undefined) : undefined;
+      return children?.length === 1 ? children[0] : ch;
+    })
     .filter(ch => ch.type === "rule" || ch.type === "rule_group")
     .map(rule => (rule as JsonRule | JsonRuleGroup).properties?.field)
     .filter(f => !!f) as string[];  
@@ -151,6 +158,13 @@ const groupToMaybeRuleGroup = (grp: JsonGroup, config: Config): JsonRuleGroup | 
     }
   }
   return grp;
+};
+
+// Operator should be configured and allowed for the field, otherwise rule will be removed on sanitizing the tree
+const canUseOperator = (opKey: string | undefined, field: RuleProperties["field"], config: Config): boolean => {
+  if (!opKey || !field || !config.operators[opKey]) return false;
+  const fieldConfig = Utils.ConfigUtils.getFieldConfig(config, field) as FieldConfigExt | null;
+  return !!fieldConfig?.operators?.includes(opKey);
 };
 
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
@@ -230,6 +244,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);
   // const opCardinality = opDef?.cardinality;
   const opValueTypes = opDef?.valueTypes;
+  if (logic.not && config.settings.reverseOperatorsForNot && canUseOperator(opDef?.reversedOp, properties.field, config)) {
+    properties.operator = opDef!.reversedOp;
+    logic.not = false;
+  }
 
   right.forEach((v, i) => {
     if (v) {
