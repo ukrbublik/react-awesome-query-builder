@@ -17,7 +17,7 @@ const conjunctions = {
     formatConj: function (children, conj, not, isForDisplay) {
       let ret = children.size > 1 ? children.join(" " + (isForDisplay ? "AND" : "&&") + " ") : children.first();
       if (children.size > 1 || not) {
-        ret = this.utils.wrapWithBrackets(ret);
+        ret = children.size > 1 ? `(${ret})` : this.utils.wrapWithBrackets(ret);
       }
       if (not) {
         ret = "NOT " + ret;
@@ -27,7 +27,7 @@ const conjunctions = {
     sqlFormatConj: function (children, conj, not) {
       let ret = children.size > 1 ? children.join(" " + "AND" + " ") : children.first();
       if (children.size > 1 || not) {
-        ret = this.utils.wrapWithBrackets(ret);
+        ret = children.size > 1 ? `(${ret})` : this.utils.wrapWithBrackets(ret);
       }
       if (not) {
         ret = "NOT " + ret;
@@ -38,7 +38,7 @@ const conjunctions = {
       if (not) omitBrackets = false;
       let ret = children.size > 1 ? children.join(" " + "&&" + " ") : children.first();
       if ((children.size > 1 || not) && !omitBrackets) {
-        ret = this.utils.wrapWithBrackets(ret);
+        ret = children.size > 1 ? `(${ret})` : this.utils.wrapWithBrackets(ret);
       }
       if (not) {
         ret = "!" + ret;
@@ -62,7 +62,7 @@ const conjunctions = {
     sqlFormatConj: function (children, conj, not) {
       let ret = (children.size > 1 ? children.join(" " + "OR" + " ") : children.first());
       if (children.size > 1 || not) {
-        ret = this.utils.wrapWithBrackets(ret);
+        ret = children.size > 1 ? `(${ret})` : this.utils.wrapWithBrackets(ret);
       }
       if (not) {
         ret = "NOT " + ret;

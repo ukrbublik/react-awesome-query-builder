@@ -69,10 +69,38 @@ export const sqlEmptyValue = (fieldDef) => {
 
 export const stringifyForDisplay = (v) => (v == null ? "NULL" : v.toString());
 
+// Returns true for `(a)`, `((a) AND (b))`, but false for `(a) AND (b)`
+const isWrappedWithBrackets = (v) => {
+  if (v[0] !== "(" || v[v.length - 1] !== ")") {
+    return false;
+  }
+  // Ignore brackets inside string literals.
+  // tip: \ can be an escape char or a regular char, it depends on format. If not sure, better to have redundant brackets
+  return [
+    /'(?:[^'\\]|\\[^])*'|"(?:[^"\\]|\\[^])*"/g,
+    /'[^']*'|"[^"]*"/g,
+  ].every(stringRegex => {
+    const str = v.replace(stringRegex, "");
+    let depth = 0;
+    for (let i = 0; i < str.length; i++) {
+      if (str[i] === "(") {
+        depth++;
+      } else if (str[i] === ")") {
+        depth--;
+      }
+      if (depth <= 0) {
+        // first bracket is closed
+        return depth === 0 && i === str.length - 1;
+      }
+    }
+    return false;
+  });
+};
+
 export const wrapWithBrackets = (v) => {
   if (v == undefined)
     return v;
-  if (v?.[0] === "(" && v?.[v?.length - 1] === ")") {
+  if (typeof v === "string" && isWrappedWithBrackets(v)) {
     // already wrapped
     return v;
   }
