@@ -470,7 +470,7 @@ const operators = {
     mongoFormatOp: function(...args) { return this.utils.mongoFormatOp1("$in", v => v, false, ...args); },
     reversedOp: "select_not_any_in",
     jsonLogic: "in",
-    elasticSearchQueryType: "terms",
+    elasticSearchQueryType: "term",
   },
   select_not_any_in: {
     isNotOp: true,
@@ -526,7 +526,7 @@ const operators = {
         ],
       }
     ],
-    elasticSearchQueryType: "terms",
+    elasticSearchQueryType: "term",
     mongoFormatOp: function(...args) { return this.utils.mongoFormatOp1("$in", v => v, false, ...args); },
   },
   multiselect_not_contains: {

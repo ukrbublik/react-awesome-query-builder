@@ -649,7 +649,8 @@ where `AND` and `OR` - available conjuctions (logical operators). You can add `N
   `value` - mixed for `cardinality==1` -or- `Array` for `cardinality>2` +
   `field` - already formatted `{"var": <some field>}`
 |elasticSearchQueryType |+ for ElasticSearch format | |String (eg. `term`) -or- function `(string valueType) => string` +
-  One of https://www.elastic.co/guide/en/elasticsearch/reference/6.8/term-level-queries.html[types of term-level queries]
+  One of https://www.elastic.co/guide/en/elasticsearch/reference/6.8/term-level-queries.html[types of term-level queries] +
+  For custom operator that should match any of multiple selected values use `terms`
 |valueLabels |+ for `cardinality==2` | |Labels to be displayed on top of 2 values widgets if `config.settings.showLabels` is true +
   Example: `['Value from', {label: 'Value to', placeholder: 'Enter value to'}]`
 |textSeparators |+ for `cardinality==2` | |Labels to be displayed before each 2 values widgets +
@@ -749,7 +750,7 @@ const {
   `(mixed val, Object fieldDef, Object wgtDef, string op, Object opDef) => any`
 |elasticSearchFormatValue |- for ElasticSearch format |`v => v` |* |Function for formatting widget's value for ES query. +
   `(string esQueryType, mixed val, string op, string field, Object config) => Object` +
-  For select and multiselect with multiple values it's called for each value, with `val` = `[value]` and `esQueryType` = `term` instead of `terms`
+  For select and multiselect with multiple values it's called for each value, with `val` = `[value]`
 |valueLabel | |`valueLabel` from `config.settings` |* |Common option, text to be placed on top of widget if `config.settings.showLabels` is true
 |valuePlaceholder | |`valuePlaceholder` from `config.settings` |* |Common option, placeholder text to be shown in widget for empty value
 |timeFormat | |`HH:mm` |`<TimeWidget>`, `<DateTimeWidget>` |Option to display time in widget. Example: `'HH:mm'`

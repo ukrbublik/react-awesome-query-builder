@@ -638,6 +638,92 @@ describe("query with ops", () => {
       });
     });
 
+    describe("explicit terms with custom elasticSearchFormatValue", () => {
+      const withTermsFormatter = (config) => ({
+        ...config,
+        operators: {
+          ...config.operators,
+          select_any_in: { ...config.operators.select_any_in, elasticSearchQueryType: "terms" },
+        },
+        widgets: {
+          ...config.widgets,
+          multiselect: {
+            ...config.widgets.multiselect,
+            elasticSearchFormatValue: (queryType, values, op, field) => ({ [field]: values }),
+          },
+        },
+      });
+      const yellow = { "terms": { "color": [ "yellow" ] } };
+      const green = { "terms": { "color": [ "green" ] } };
+
+      export_checks([configs.with_all_types, withTermsFormatter], group("AND", [
+        listRule("color", "select_any_in", ["yellow"]),
+        listRule("color", "select_any_in", ["yellow", "green"]),
+        listRule("color", "select_not_any_in", ["yellow", "green"]),
+      ]), "default", {
+        elasticSearch: {
+          "bool": {
+            "must": [
+              yellow,
+              { "bool": { "should": [ yellow, green ] } },
+              { "bool": { "must_not": { "bool": { "should": [ yellow, green ] } } } },
+            ]
+          }
+        },
+      });
+    });
+
+    describe("custom operators", () => {
+      const withIdIn = (elasticSearchQueryType) => (config) => {
+        const { select, ...types } = config.types;
+        const { multiselect } = select.widgets;
+        return {
+          ...config,
+          operators: {
+            ...config.operators,
+            id_in: { label: "ID in", reversedOp: "id_not_in", elasticSearchQueryType },
+            id_not_in: { label: "ID not in", reversedOp: "id_in", isNotOp: true },
+          },
+          types: {
+            ...types,
+            select: {
+              ...select,
+              widgets: {
+                ...select.widgets,
+                multiselect: { ...multiselect, operators: [ ...multiselect.operators, "id_in", "id_not_in" ] },
+              },
+            },
+          },
+        };
+      };
+      const yellow = { "term": { "color": "yellow" } };
+      const green = { "term": { "color": "green" } };
+      const rules = [
+        listRule("color", "id_in", ["yellow", "green"]),
+        listRule("color", "id_not_in", ["yellow", "green"]),
+      ];
+
+      describe("term - values are joined by conjunction of group", () => {
+        describe("OR", () => {
+          export_checks([configs.with_all_types, withIdIn("term")], group("OR", rules), "default", {
+            elasticSearch: { "bool": { "should": [ yellow, green, { "bool": { "must_not": [ yellow, green ] } } ] } },
+          });
+        });
+
+        describe("AND", () => {
+          export_checks([configs.with_all_types, withIdIn("term")], group("AND", rules), "default", {
+            elasticSearch: { "bool": { "must": [ yellow, green, { "bool": { "must_not": [ yellow, green ] } } ] } },
+          });
+        });
+      });
+
+      describe("terms - any of values", () => {
+        export_checks([configs.with_all_types, withIdIn("terms")], group("AND", rules), "default", {
+          elasticSearch: { "bool": { "must": [ colors, { "bool": { "must_not": colors } } ] } },
+        });
+      });
+    });
+
     describe("empty selection is ignored", () => {
       export_checks([configs.with_all_types], group("AND", [ listRule("color", "select_any_in", []), numRule ]), "default", {
         elasticSearch: { "bool": { "must": [ num2 ] } },

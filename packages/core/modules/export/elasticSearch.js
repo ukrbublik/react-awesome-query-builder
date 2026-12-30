@@ -226,8 +226,12 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
   }
 }
 
-// Operators that match any of the selected values, regardless of `elasticSearchQueryType`
-const matchAnyOperators = ["select_any_in", "multiselect_contains"];
+// How to join clauses of selected values for built-in operators, regardless of `elasticSearchQueryType`
+const listOperatorOccurrences = {
+  select_any_in: "should",
+  multiselect_contains: "should",
+  multiselect_equals: "must",
+};
 
 /**
  * Handles the building of the group portion of the DSL
@@ -282,10 +286,12 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
     return undefined;
   }
 
-  const matchAny = queryType === "terms" || matchAnyOperators.includes(op);
-  if (listValues && queryType === "terms" && typeof elasticSearchFormatValue === "function") {
-    // Custom formatter formats values one by one, so its result is not suitable for "terms"
-    queryType = "term";
+  const listOccurrence = listOperatorOccurrences[op];
+  // Custom formatter should be called for each value with configured query type, so can't use one "terms" query
+  const useTerms = listValues && typeof elasticSearchFormatValue !== "function"
+    && (queryType === "terms" || queryType === "term" && listOccurrence === "should");
+  if (useTerms) {
+    queryType = "terms";
   }
 
   const buildClause = (clauseValue) => {
@@ -297,10 +303,16 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
   const negate = (clause) => ({ bool: { must_not: clause } });
 
   let clause;
-  if (listValues && queryType !== "terms") {
-    // Only "terms" accepts a list
+  if (listValues && !useTerms) {
     const clauses = listValues.map(val => buildClause([val]));
-    clause = clauses.length === 1 ? clauses[0] : { bool: { [matchAny ? "should" : "must"]: clauses } };
+    if (clauses.length === 1) {
+      clause = clauses[0];
+    } else if (listOccurrence) {
+      clause = { bool: { [listOccurrence]: clauses } };
+    } else {
+      // Meaning of custom operator is unknown, so its clauses are joined by conjunction of the group
+      clause = clauses;
+    }
   } else {
     clause = buildClause(listValues ?? value);
   }
