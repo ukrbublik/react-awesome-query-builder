@@ -30,10 +30,30 @@ SqlString.escapeStr = (val, sqlDialect = undefined) => {
     }
     return "'" + val.replace(/'/g, "''") + "'";
   }
-  return SqlString.escape(val);
+  const res = SqlString.escape(val);
+  if (sqlDialect === "BigQuery" && typeof val === "string") {
+    // \0 and \Z are not valid in BigQuery
+    return res.replace(/\\([^])/g, (found, char) => ({ "0": "\\x00", "Z": "\\x1a" }[char] ?? found));
+  }
+  return res;
 };
 
 const SQL_UNESCAPE_MAP = { "0": "\0", "b": "\b", "t": "\t", "n": "\n", "r": "\r", "Z": "\x1a" };
+
+// https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#escape_sequences
+const BIGQUERY_UNESCAPE_MAP = { "a": "\x07", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v" };
+const BIGQUERY_ESCAPE_REGEX = /\\(?:([0-7]{3})|[xX]([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([abfnrtv\\?"'`]))/g;
+
+const unescapeBigQueryStr = (val) => {
+  // tip: unknown sequences are not valid, so keep them as is
+  return val.replace(BIGQUERY_ESCAPE_REGEX, (found, oct, hex, u4, u8, char) => {
+    if (char) {
+      return BIGQUERY_UNESCAPE_MAP[char] ?? char;
+    }
+    const code = oct ? parseInt(oct, 8) : parseInt(hex ?? u4 ?? u8, 16);
+    return code <= 0x10FFFF ? String.fromCodePoint(code) : found;
+  });
+};
 
 // Opposite to `escapeStr`
 // `val` is a content of string literal without wrapping quotes
@@ -43,6 +63,9 @@ SqlString.unescapeStr = (val, sqlDialect = undefined, quote = "'") => {
   }
   if (sqlDialect === "PostgreSQL") {
     return val.split(quote + quote).join(quote);
+  }
+  if (sqlDialect === "BigQuery") {
+    return unescapeBigQueryStr(val);
   }
   return val.replace(/\\([^])|''|""/g, (found, char) => {
     if (char === undefined) {

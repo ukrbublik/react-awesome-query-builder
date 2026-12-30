@@ -126,12 +126,39 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
       ...(children[1].children ?? []),
     ].filter(c => !!c);
   }
+  if (operator === "LIKE" || operator === "NOT LIKE") {
+    const pattern = children[1];
+    if (typeof pattern?.value === "string") {
+      const escape = (expr.right as ValueWithEscape).escape?.value;
+      const escapeChar = escape ? getExprStringValue(escape, meta) : (meta.noLikeEscape ? undefined : "\\");
+      pattern.value = normalizeLikePattern(pattern.value, escapeChar);
+    }
+  }
   return {
     parentheses,
     not,
     children,
     operator,
   };
+};
+
+// `'%a!%b%' ESCAPE '!'`
+type ValueWithEscape = { escape?: { value?: ValueExpr } };
+
+// Makes \ to be the escape char, as expected by `sqlImport`
+const normalizeLikePattern = (pattern: string, escapeChar?: string): string => {
+  if (escapeChar === "\\") {
+    return pattern;
+  }
+  let res = "";
+  for (let i = 0; i < pattern.length; i++) {
+    if (pattern[i] === escapeChar && i + 1 < pattern.length) {
+      res += "\\" + pattern[++i];
+    } else {
+      res += pattern[i] === "\\" ? "\\\\" : pattern[i];
+    }
+  }
+  return res;
 };
 
 // tip: parser returns content of string literals with escape sequences like \' or ''

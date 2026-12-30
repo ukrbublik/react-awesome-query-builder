@@ -3,6 +3,7 @@ import * as inits from "../support/inits";
 import { export_checks } from "../support/utils";
 import { Utils } from "@react-awesome-query-builder/core";
 import { BasicConfig } from "@react-awesome-query-builder/ui";
+import { SqlUtils } from "@react-awesome-query-builder/sql";
 import { expect } from "chai";
 
 
@@ -978,6 +979,65 @@ describe("query with ops", () => {
       checkRoundTrip(configFns, "ends_with", String.raw`str LIKE '%a\\\\b\'c\\%'`, endsWith);
       checkRoundTrip(configFns, "equal", String.raw`str = 'a\\b\'c%'`, equal);
       checkRoundTrip(configFns, "O'Reilly", String.raw`str LIKE '%O\'Reilly%'`, oreillyLike);
+      checkRoundTrip(configFns, "control chars", String.raw`str = '\x00\b\t\n\r\x1a'`, { and: [{ "==": [str, "\0\b\t\n\r\x1a"] }] });
+      describe("all escape sequences", () => {
+        const sql = String.raw`str = '\x41\X4a\101\u0042\U0001F600\a\b\f\v\?\"\\x41'`;
+        const value = "AJAB\u{1F600}\x07\b\f\v?\"\\x41";
+        export_checks(configFns, sql, "SQL", { logic: { and: [{ "==": [str, value] }] } });
+      });
+    });
+
+    describe("option `database` if `sqlDialect` is not set", () => {
+      const getValue = (sql, database, dialect = undefined) => {
+        const config = [configs.with_all_types, configs.with_sql_dialect(dialect)].reduce((c, f) => f(c), BasicConfig);
+        const { tree, errors } = SqlUtils.loadFromSql(sql, config, { database });
+        expect(errors).to.eql([]);
+        return Utils.getTree(tree).children1[0].properties.value[0];
+      };
+      const path = String.raw`C:\new\dir`;
+      const equal = String.raw`str = 'C:\new\dir'`;
+      const like = String.raw`str LIKE '%C:\new\dir%'`;
+
+      for (const database of ["TransactSQL", "Sqlite", "DB2", "Athena", "Trino", "FlinkSQL"]) {
+        it(`${database}: backslash is a regular char`, () => {
+          expect(getValue(equal, database)).to.equal(path);
+          expect(getValue(like, database)).to.equal(path);
+          expect(getValue(String.raw`str = 'C:\'`, database)).to.equal("C:\\");
+          expect(getValue("str = 'O''Reilly'", database)).to.equal("O'Reilly");
+          expect(getValue(String.raw`str LIKE '%a\%'`, database)).to.equal("a\\");
+        });
+      }
+      it("Postgresql: backslash is an escape char only in LIKE", () => {
+        expect(getValue(equal, "Postgresql")).to.equal(path);
+        expect(getValue(String.raw`str LIKE '%C:\\new\%%'`, "Postgresql")).to.equal(String.raw`C:\new%`);
+      });
+      it("Snowflake: backslash is an escape char only in strings", () => {
+        expect(getValue(String.raw`str = 'C:\\new'`, "Snowflake")).to.equal(String.raw`C:\new`);
+        expect(getValue(String.raw`str LIKE '%C:\\new%'`, "Snowflake")).to.equal(String.raw`C:\new`);
+      });
+      for (const database of ["MySQL", "MariaDB", "Hive", "Redshift", "BigQuery", undefined]) {
+        it(`${database}: backslash is an escape char`, () => {
+          expect(getValue(String.raw`str = 'C:\\new\'s'`, database)).to.equal(String.raw`C:\new's`);
+          expect(getValue(String.raw`str LIKE '%C:\\\\new%'`, database)).to.equal(String.raw`C:\new`);
+        });
+      }
+      it("options are not changed", () => {
+        const options = {};
+        SqlUtils.loadFromSql("num = 1", configs.with_all_types(BasicConfig), options);
+        expect(options).to.eql({});
+      });
+      it("BigQuery: own escape sequences", () => {
+        expect(getValue(String.raw`str = '\x41'`, "BigQuery")).to.equal("A");
+      });
+      it("`sqlDialect` has priority", () => {
+        expect(getValue(String.raw`str = 'C:\\new'`, "Sqlite", "MySQL")).to.equal(String.raw`C:\new`);
+        expect(getValue(equal, "MySQL", "PostgreSQL")).to.equal(path);
+      });
+      it("ESCAPE in LIKE", () => {
+        expect(getValue(String.raw`str LIKE '%a\%b%' ESCAPE '\'`, "Sqlite")).to.equal("a%b");
+        expect(getValue(String.raw`str LIKE '%a!%b\c%' ESCAPE '!'`, "Sqlite")).to.equal(String.raw`a%b\c`);
+        expect(getValue("str LIKE '%a!_b%' ESCAPE '!'", "MySQL")).to.equal("a_b");
+      });
     });
 
     describe("PostgreSQL", () => {

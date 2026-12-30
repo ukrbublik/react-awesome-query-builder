@@ -6,7 +6,8 @@
   - Fixed escaping of quotes and backslashes in SQL export and import
     - Backslash is escaped in `LIKE` patterns. Before, a value like `a\b` matched `ab` instead of `a\b` in MySQL
     - For PostgreSQL (`sqlDialect: "PostgreSQL"`) strings are exported as `'O''Reilly'` instead of invalid `'O\'Reilly'`, and backslash is a regular char. Strings with a zero char can't be represented and cause an export error
-    - Strings with escaped quotes and backslashes are unescaped on import from SQL
+    - Strings with escaped quotes and backslashes are unescaped on import from SQL. If `sqlDialect` is not set, the option `database` of `loadFromSql()` is respected, eg. backslash is a regular char for `TransactSQL` and `Sqlite`
+    - `LIKE ... ESCAPE` is supported on import from SQL
     - `LIKE` patterns that can't be represented with "Contains", "Starts with" or "Ends with" (eg. `'abc'`, `'a%c'`, `'%a_c%'`) cause an import error. Before, they were imported with a different meaning
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
     - Comparison with an operand that can't be imported (eg. unknown function) is skipped with an import error instead of creating an incomplete rule

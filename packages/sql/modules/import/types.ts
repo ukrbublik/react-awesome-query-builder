@@ -44,7 +44,8 @@ export interface Meta {
   convertedObj?: OutSelect;
 
   // call meta
-  sqlDialect?: SqlDialect;
+  sqlDialect?: SqlDialect; // defines how string literals are escaped
+  noLikeEscape?: boolean; // true if there is no default escape char for LIKE
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;

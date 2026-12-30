@@ -13,6 +13,23 @@ import { convertToTree } from "./convert";
 
 const logger = Utils.OtherUtils.logger;
 
+// Values of option `database` where \ is a regular char in string literals, like in PostgreSQL
+const DATABASES_WITH_STANDARD_STRINGS = ["postgresql", "transactsql", "sqlite", "db2", "athena", "trino", "flinksql"];
+// Values of option `database` where \ is not an escape char in LIKE patterns, if ESCAPE is not used
+const DATABASES_WITHOUT_LIKE_ESCAPE = ["transactsql", "sqlite", "db2", "athena", "trino", "flinksql", "snowflake"];
+
+const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "sqlDialect" | "noLikeEscape"> => {
+  const { sqlDialect } = config.settings;
+  const database = options?.database?.toLowerCase();
+  if (sqlDialect || !database) {
+    // tip: if nothing is set, use the same rules as for export
+    return { sqlDialect };
+  }
+  return {
+    sqlDialect: DATABASES_WITH_STANDARD_STRINGS.includes(database) ? "PostgreSQL" : database === "bigquery" ? "BigQuery" : "MySQL",
+    noLikeEscape: DATABASES_WITHOUT_LIKE_ESCAPE.includes(database),
+  };
+};
 
 export const loadFromSql = (
   sqlStr: string, config: Config, options?: SqlParseOption
@@ -20,7 +37,7 @@ export const loadFromSql = (
   const meta: Meta = {
     errors: [], // mutable
     warnings: [], // mutable
-    sqlDialect: config.settings.sqlDialect,
+    ...getStringSyntax(config, options),
   };
   const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const conv = buildConv(extendedConfig, meta);
@@ -29,19 +46,16 @@ export const loadFromSql = (
   let convertedObj: OutSelect | undefined;
 
   // Normalize
-  if (!options) {
-    options = {};
-  }
   if (!options?.database) {
     // todo
-    options.database = "Postgresql";
+    options = { ...options, database: "Postgresql" };
   }
   if (!sqlStr.startsWith("SELECT ")) {
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;
   }
 
   if (meta.sqlDialect === "PostgreSQL") {
-    // In PostgreSQL \ is a regular char in string literals, but parser treats it as escape char
+    // Here \ is a regular char in string literals, but parser treats it as escape char
     sqlStr = sqlStr.replace(/\\/g, "\\\\");
   }
 
