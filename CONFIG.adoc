@@ -650,7 +650,7 @@ where `AND` and `OR` - available conjuctions (logical operators). You can add `N
   `field` - already formatted `{"var": <some field>}`
 |elasticSearchQueryType |+ for ElasticSearch format | |String (eg. `term`) -or- function `(string valueType) => string` +
   One of https://www.elastic.co/guide/en/elasticsearch/reference/6.8/term-level-queries.html[types of term-level queries] +
-  For custom operator that should match any of multiple selected values use `terms`
+  For custom operator that should match any of multiple selected values use `terms`. It has no such effect if widget has custom `elasticSearchFormatValue`: then values are joined by conjunction of the group, so all of them are required in `AND` group
 |valueLabels |+ for `cardinality==2` | |Labels to be displayed on top of 2 values widgets if `config.settings.showLabels` is true +
   Example: `['Value from', {label: 'Value to', placeholder: 'Enter value to'}]`
 |textSeparators |+ for `cardinality==2` | |Labels to be displayed before each 2 values widgets +
