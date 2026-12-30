@@ -18,6 +18,11 @@ const treeValues = [
 
 const withField = (type, fieldSettings) => (BasicConfig) => ({
   ...BasicConfig,
+  settings: {
+    ...BasicConfig.settings,
+    // tip: list values in this test don't have `groupTitle`, it should be ignored
+    listKeysForSearch: ["title", "value", "groupTitle"],
+  },
   fields: {
     field: {
       label: "Field",
@@ -45,7 +50,8 @@ const search = async (qb, inputSelector, text) => {
 };
 
 // `open` opens dropdown (if it's not opened by typing)
-const testSearch = (with_qb_skin, {type, fieldSettings, value, open, input, option, textOptions}) => async () => {
+// `useSearchKeys` - set false for tree widgets, they search only by title and ignore `listKeysForSearch`
+const testSearch = (with_qb_skin, {type, fieldSettings, value, open, input, option, textOptions, useSearchKeys = true}) => async () => {
   await with_qb_skin(withField(type, fieldSettings), value, "JsonLogic", async (qb, {consoleData}) => {
     if (open) {
       qb.find(open).hostNodes().last().simulate("click");
@@ -55,6 +61,10 @@ const testSearch = (with_qb_skin, {type, fieldSettings, value, open, input, opti
     expect(getVisibleTexts(option), "search by numeric title").to.eql(["25"]);
     await search(qb, input, "thr");
     expect(getVisibleTexts(option), "search by text title").to.eql(textOptions ?? ["Three"]);
+    if (useSearchKeys) {
+      await search(qb, input, "und"); // part of "undefined"
+      expect(getVisibleTexts(option), "search by missing key").to.eql([]);
+    }
     const labelErrors = consoleData.error.filter(e => e.includes("getOptionLabel"));
     expect(labelErrors, "errors about non-string labels").to.eql([]);
   });
@@ -87,10 +97,10 @@ describe("search in list values with numeric titles", () => {
       type: "select", fieldSettings: { listValues, customProps: { showSearch: true } }, value: single, input, option
     }));
     it("treemultiselect", testSearch(with_qb_ant, {
-      type: "treemultiselect", fieldSettings: { treeValues }, value: multiple, input, option: treeOption, textOptions: ["10", "Three"]
+      type: "treemultiselect", fieldSettings: { treeValues }, value: multiple, input, option: treeOption, textOptions: ["10", "Three"], useSearchKeys: false
     }));
     it("treeselect", testSearch(with_qb_ant, {
-      type: "treeselect", fieldSettings: { treeValues, customProps: { showSearch: true } }, value: single, input, option: treeOption, textOptions: ["10", "Three"]
+      type: "treeselect", fieldSettings: { treeValues, customProps: { showSearch: true } }, value: single, input, option: treeOption, textOptions: ["10", "Three"], useSearchKeys: false
     }));
   });
 
