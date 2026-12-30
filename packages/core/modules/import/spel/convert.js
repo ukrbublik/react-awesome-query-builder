@@ -4,7 +4,7 @@ import { buildFuncSignatures } from "./conv";
 import * as Utils from "../../utils";
 
 const { isJsonCompatible, isObject, uuid, logger } = Utils.OtherUtils;
-const { getFieldConfig, getFuncConfig, normalizeField, iterateFuncs, getWidgetForFieldOp } = Utils.ConfigUtils;
+const { getFieldConfig, getFuncConfig, normalizeField, iterateFuncs, getWidgetForFieldOp, canUseOperatorForField } = Utils.ConfigUtils;
 
 // spel type => raqb type
 const SpelPrimitiveTypes = {
@@ -212,11 +212,10 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
     }
 
     let opConfig = config.operators[opKey];
-    const reversedOpConfig = config.operators[opConfig?.reversedOp];
     const opNeedsReverse = spel.not && ["between"].includes(opKey);
-    const opCanReverse = !!reversedOpConfig;
+    const opCanReverse = canUseOperatorForField(config, groupField ?? fieldObj?.value, opConfig?.reversedOp);
     const canRev = opCanReverse && (!!config.settings.reverseOperatorsForNot || opNeedsReverse);
-    const needRev = spel.not && canRev || opNeedsReverse;
+    const needRev = spel.not && canRev;
     if (needRev) {
       opKey = opConfig.reversedOp;
       opConfig = config.operators[opKey];
@@ -243,7 +242,7 @@ const convertOp = (spel, conv, config, meta, parentSpel = null) => {
       res = buildRule(config, meta, field, opKey, convertedArgs, spel);
     }
 
-    if (needWrapWithNot) {
+    if (needWrapWithNot && res) {
       if (res.type !== "group") {
         res = wrapInDefaultConj(res, config, true);
       } else {

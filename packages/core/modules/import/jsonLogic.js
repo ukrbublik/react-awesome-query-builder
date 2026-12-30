@@ -1,6 +1,6 @@
 import uuid from "../utils/uuid";
 import {getOpCardinality, isJsonLogic, shallowEqual} from "../utils/stuff";
-import {getFieldConfig, normalizeField, getFuncConfig, iterateFuncs, getFieldParts, getWidgetForFieldOp} from "../utils/configUtils";
+import {getFieldConfig, normalizeField, getFuncConfig, iterateFuncs, getFieldParts, getWidgetForFieldOp, canUseOperatorForField} from "../utils/configUtils";
 import {extendConfig} from "../utils/configExtend";
 import {loadTree} from "./tree";
 import {defaultGroupConjunction} from "../utils/defaultUtils";
@@ -857,6 +857,17 @@ const _parseRule = (op, arity, vals, parentField, conv, config, meta) => {
 
   returnVariants.sort(({isValidOp}) => isValidOp ? -1 : +1);
 
+  if (returnVariants.length && !returnVariants[0].isValidOp) {
+    // Eg. `{"!": {"in": ["a", {"var": "str"}]}}` matches operator `not_like`, but only `like` is allowed for the field
+    const variant = returnVariants.find(({field, opKey}) => {
+      const opConfig = config.operators[opKey];
+      return opConfig._jsonLogicIsExclamationOp && canUseOperatorForField(config, field, opConfig.reversedOp);
+    });
+    if (variant) {
+      return { ...variant, opKey: config.operators[variant.opKey].reversedOp, isReversed: true };
+    }
+  }
+
   return returnVariants[0];
 };
 
@@ -869,12 +880,14 @@ const convertOp = (op, vals, conv, config, not, meta, parentField = null, _isOne
   const parseRes = parseRule(op, arity, vals, parentField, conv, config, meta);
   if (!parseRes) return undefined;
   let {field, fieldSrc, fieldConfig, opKey, args, having} = parseRes;
+  if (parseRes.isReversed) {
+    not = !not;
+  }
   const parentFieldConfig = getFieldConfig(config, parentField);
 
   let opConfig = config.operators[opKey];
-  const reversedOpConfig = config.operators[opConfig?.reversedOp];
   const opNeedsReverse = false;
-  const opCanReverse = !!reversedOpConfig;
+  const opCanReverse = canUseOperatorForField(config, field, opConfig?.reversedOp);
 
   // Group component in array mode can show NOT checkbox, so do nothing in this case
   // Otherwise try to reverse
@@ -890,7 +903,7 @@ const convertOp = (op, vals, conv, config, not, meta, parentField = null, _isOne
   );
   // if (isGroupArray && showNot)
   //   canRev = false;
-  const needRev = not && canRev || opNeedsReverse;
+  const needRev = not && canRev;
   
   let conj;
   let havingVals;
