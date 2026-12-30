@@ -535,6 +535,14 @@ export const getOperatorsForField = (config, field) => {
   return fieldOps;
 };
 
+// Operator should be configured and allowed for the field, otherwise rule will be removed by validation.
+export const canUseOperatorForField = (config, field, operator) => {
+  if (!config.operators[operator])
+    return false;
+  // tip: operators can be undefined for groups
+  return getOperatorsForField(config, field)?.includes(operator) ?? true;
+};
+
 export const getFirstOperator = (config, field) => {
   const fieldOps = getOperatorsForField(config, field);
   return fieldOps?.[0] ?? null;

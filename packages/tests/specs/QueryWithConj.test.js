@@ -1,7 +1,8 @@
 import * as configs from "../support/configs";
 import * as inits from "../support/inits";
-import { with_qb_skins, export_checks } from "../support/utils";
+import { with_qb_skins, export_checks, load_tree } from "../support/utils";
 import { expect } from "chai";
+import { Utils, BasicConfig } from "@react-awesome-query-builder/ui";
 
 
 describe("query with conjunction", () => {
@@ -199,6 +200,133 @@ describe("query with conjunction", () => {
       export_checks(configs.with_number_and_string, inits.spel_with_not, "SpEL", {
         spel: "!(num == 2)"
       });
+    });
+  });
+
+  describe("should keep NOT before a range in SpEL", () => {
+    for (const [spel, expected] of [
+      ["!(num >= 1 && num <= 5)"],
+      ["(num == 2 && !(num >= 1 && num <= 5))"],
+      ["(!(num >= 1 && num <= 5) || num == 2)"],
+      ["(num == 2 && !(num < 1 || num > 5))"],
+      ["(num == 2 && !(!(num >= 1 && num <= 5)))", "(num == 2 && (num >= 1 && num <= 5))"],
+    ]) {
+      describe(spel, () => {
+        export_checks(configs.with_number_and_string, spel, "SpEL", { spel: expected ?? spel });
+        export_checks([configs.with_number_and_string, configs.with_reverse_operators], spel, "SpEL", { spel: expected ?? spel });
+      });
+    }
+  });
+
+  describe("should keep NOT if reversed operator can't be used", () => {
+    const with_restricted_operators = (BasicConfig) => ({
+      ...BasicConfig,
+      fields: {
+        num: { type: "number", operators: ["equal", "between"] },
+        str: { type: "text", operators: ["like"] },
+        color: { type: "select", operators: ["select_any_in"], fieldSettings: { listValues: ["yellow", "green"] } },
+        cars: {
+          type: "!group",
+          mode: "array",
+          operators: ["equal", "some"],
+          subfields: {
+            year: { type: "number", operators: ["equal"] },
+            vendor: { type: "text", operators: ["equal", "like"] },
+          },
+        },
+      },
+    });
+    const without_not_operators = (BasicConfig) => {
+      const { not_equal: _1, not_between: _2, ...operators } = BasicConfig.operators;
+      return {
+        ...BasicConfig,
+        operators,
+        fields: { num: { type: "number" } },
+      };
+    };
+    const num = { "var": "num" };
+    const str = { "var": "str" };
+    const cars = { "var": "cars" };
+    const year = { "var": "year" };
+    const vendor = { "var": "vendor" };
+    const carsCount = { "reduce": [ cars, { "+": [ 1, { "var": "accumulator" } ] }, 0 ] };
+
+    const spelCases = [
+      ["!(num == 2)"],
+      ["(num == 2 && !(num == 3))"],
+      ["(num < 1 || num > 5)", "!(num >= 1 && num <= 5)"],
+    ];
+    const spelCasesRestricted = [
+      ["!(str.contains('a'))"],
+      ["!(cars.size() == 2)"],
+      ["!(cars.?[year == 1].size() == 2)"],
+      ["cars.?[!(year == 1)].size() == 2"],
+      ["cars.?[!(year == 1) && vendor == 'a'].size() > 0"],
+    ];
+    const jsonLogicCases = [
+      [{ "!": { "==": [ num, 2 ] } }, "!(num == 2)"],
+      [{ "and": [ { "==": [ num, 2 ] }, { "!": { "==": [ num, 3 ] } } ] }, "(num == 2 && !(num == 3))"],
+      [{ "!": { "<=": [ 1, num, 5 ] } }, "!(num >= 1 && num <= 5)"],
+    ];
+    const jsonLogicCasesRestricted = [
+      [{ "!": { "in": [ "a", str ] } }, "!(str.contains('a'))"],
+      [{ "!": { "!": { "in": [ "a", str ] } } }, "str.contains('a')"],
+      [{ "!": { "in": [ { "var": "color" }, [ "yellow", "green" ] ] } }, "!({'yellow', 'green'}.?[true].contains(color))"],
+      [{ "!": { "==": [ carsCount, 2 ] } }, "!(cars.size() == 2)"],
+      // `!=` can be a result of export with `reverseOperatorsForNot`
+      [{ "!=": [ num, 2 ] }, "!(num == 2)"],
+      [{ "!": { "!=": [ num, 2 ] } }, "num == 2"],
+      [{ "!=": [ carsCount, 2 ] }, "!(cars.size() == 2)"],
+      [{ "some": [ cars, { "!=": [ year, 1 ] } ] }, "cars.?[!(year == 1)].size() > 0"],
+      [{ "some": [ cars, { "!": { "==": [ year, 1 ] } } ] }, "cars.?[!(year == 1)].size() > 0"],
+      [{ "some": [ cars, { "and": [ { "!": { "==": [ year, 1 ] } }, { "==": [ vendor, "a" ] } ] } ] }, "cars.?[!(year == 1) && vendor == 'a'].size() > 0"],
+      [{ "some": [ cars, { "!": { "in": [ "a", vendor ] } } ] }, "cars.?[!(vendor.contains('a'))].size() > 0"],
+    ];
+
+    for (const [name, configFns, spels, logics] of [
+      [
+        "not allowed for field, reverseOperatorsForNot == true",
+        [with_restricted_operators, configs.with_reverse_operators],
+        [...spelCases, ...spelCasesRestricted], [...jsonLogicCases, ...jsonLogicCasesRestricted]
+      ],
+      [
+        "not allowed for field, reverseOperatorsForNot == false",
+        [with_restricted_operators],
+        [...spelCases, ...spelCasesRestricted], [...jsonLogicCases, ...jsonLogicCasesRestricted]
+      ],
+      [
+        "not configured, reverseOperatorsForNot == true",
+        [without_not_operators, configs.with_reverse_operators],
+        spelCases, jsonLogicCases
+      ],
+    ]) {
+      describe(name, () => {
+        for (const [spel, expected] of spels) {
+          describe(`SpEL ${spel}`, () => {
+            export_checks(configFns, spel, "SpEL", { spel: expected ?? spel });
+          });
+        }
+        for (const [logic, spel] of logics) {
+          describe(`JsonLogic ${JSON.stringify(logic)}`, () => {
+            export_checks(configFns, logic, "JsonLogic", { spel });
+            it("should be same after export to JsonLogic and import", () => {
+              const config = configFns.reduce((c, f) => f(c), BasicConfig);
+              const { tree } = load_tree(logic, config, "JsonLogic");
+              const { logic: exported } = Utils.jsonLogicFormat(tree, config);
+              const { tree: tree2, errors } = load_tree(exported, config, "JsonLogic");
+              expect(errors).to.eql([]);
+              expect(Utils.spelFormat(tree2, config)).to.equal(spel);
+            });
+          });
+        }
+      });
+    }
+
+    describe("unknown field", () => {
+      export_checks([with_restricted_operators, configs.with_reverse_operators], "!(unknown == 2)", "SpEL", {}, [
+        "No config for field unknown",
+        "Can't convert arg of type op-eq",
+      ]);
     });
   });
 
