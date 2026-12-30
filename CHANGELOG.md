@@ -19,6 +19,10 @@
     - If the condition in `WHERE` can't be imported, an expression from `SELECT` is no longer imported instead
     - `UNION`, `INTERSECT`, `EXCEPT`, `HAVING` and `COLLATE` cause an import error. Before, they were ignored
     - Fixed a crash on import of any function with `database: "BigQuery"`
+  - Fixed import from SQL for names with 3 or more parts. Eg. `t.s.b = 1` was imported as `s.b = 1`, or as `t.s = 1` for BigQuery
+    - A schema of a function is not ignored. Eg. `ds.LOWER(str)` was imported as `LOWER(str)`. It can be used in config: `sqlFunc: "ds.LOWER"`
+    - An index of an array, like `arr[0] = 1`, causes an import error. Before, it was ignored
+    - A name without a table is imported as a field with exactly this name, if there is one. Before, a nested field with same key could be used instead
   - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`

@@ -334,8 +334,40 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   };
 };
 
-const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {
+const resolveField = (logic: OutLogic, config: Config): string => {
   const { fieldSeparator } = config.settings;
+  const fieldParts = logic.fieldParts ?? [logic.table, logic.field].filter(v => !!v) as string[];
+  const hasConfig = (field: string) => !!Utils.ConfigUtils.getFieldConfig(config, field);
+  const fullName = fieldParts.join(fieldSeparator);
+
+  // Name can start with a database and a schema, which are not used in config.
+  // So remove them one by one until the name is found in config, but keep the table
+  let parts = fieldParts;
+  while (parts.length) {
+    const field = parts.join(fieldSeparator);
+    if (hasConfig(field)) {
+      return field;
+    }
+    if (parts.length <= 2) {
+      break;
+    }
+    if (hasConfig(parts[0])) {
+      // it's not a schema, but a known field without such subfield
+      return fullName;
+    }
+    parts = parts.slice(1);
+  }
+
+  // legacy
+  for (const [fieldPath, fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
+    if (fieldConfig.tableName === logic.table && fieldKey === logic.field) {
+      return fieldPath;
+    }
+  }
+  return fullName;
+};
+
+const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {
   if (logic?.valueType) {
     const sqlType = logic?.valueType;
     let valueType: string | undefined = SqlPrimitiveTypes[sqlType];
@@ -361,13 +393,7 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       value,
     };
   } else if (logic?.field) {
-    let field = [logic.table, logic.field].filter(v => !!v).join(fieldSeparator);
-    for (const [fieldPath, fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
-      if (fieldConfig.tableName === logic.table && fieldKey === logic.field) {
-        field = fieldPath;
-        break;
-      }
-    }
+    const field = resolveField(logic, config);
     const fieldConfig = Utils.ConfigUtils.getFieldConfig(config, field) as Field | undefined;
     const valueType = fieldConfig?.type;
     return {

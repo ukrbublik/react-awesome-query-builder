@@ -1,7 +1,7 @@
 import * as configs from "../support/configs";
 import * as inits from "../support/inits";
 import { export_checks } from "../support/utils";
-import { Utils } from "@react-awesome-query-builder/core";
+import { Utils, BasicFuncs } from "@react-awesome-query-builder/core";
 import { BasicConfig } from "@react-awesome-query-builder/ui";
 import { SqlUtils } from "@react-awesome-query-builder/sql";
 import { expect } from "chai";
@@ -1283,6 +1283,168 @@ describe("query with ops", () => {
         }
       });
       checkRoundTrip(configFns, "select", "color IN ('yellow')", { and: [{ in: [{ var: "color" }, ["yellow"]] }] });
+    });
+  });
+
+  describe("import of SQL names with several parts", () => {
+    const text = { type: "text" };
+    const struct = (subfields) => ({ type: "!struct", subfields });
+    const getConfig = (fields, funcs = BasicFuncs) => ({ ...BasicConfig, fields, funcs });
+    const nestedConfig = getConfig({
+      str: text,
+      t: struct({
+        s: struct({
+          b: text,
+          c: struct({ d: text, e: struct({ f: text }) }),
+        }),
+        b: text,
+      }),
+      // should not be mixed up with t.s.b
+      s: struct({ b: text }),
+      b: text,
+    });
+    const load = (sql, config, database) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, config, { database });
+      expect(errors, sql).to.eql([]);
+      const { fixedTree, fixedErrors } = Utils.sanitizeTree(tree, config);
+      expect(fixedErrors, sql).to.eql([]);
+      return Utils.sqlFormat(fixedTree, config);
+    };
+    const expectError = (sql, config, database, message) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, config, { database });
+      expect(tree, sql).to.equal(undefined);
+      expect(errors.join(), sql).to.contain(message);
+    };
+
+    for (const database of ["BigQuery", "Postgresql", "MySQL", "MariaDB", "Snowflake", "NoQL", "TransactSQL", "Athena", "Trino", "Redshift", undefined]) {
+      it(`${database}: 3 parts`, () => {
+        for (const sql of ["t.s.b = 'x'", "str = t.s.b", "(t.s.b = 'x' OR s.b = 'x' OR t.b = 'x')", "LOWER(t.s.b) = 'x'", "t.s.b IS NULL"]) {
+          expect(load(sql, nestedConfig, database)).to.equal(sql);
+        }
+        for (const sql of ["`t`.`s`.`b` = 'x'", "t.`s`.b = 'x'", "`t`.s.b = 'x'"]) {
+          expect(load(sql, nestedConfig, database), sql).to.equal("t.s.b = 'x'");
+        }
+      });
+    }
+    for (const database of ["Postgresql", "Snowflake", "NoQL", "TransactSQL", "Athena", "Trino", "Redshift"]) {
+      it(`${database}: 3 parts in double quotes`, () => {
+        expect(load("\"t\".\"s\".\"b\" = 'x'", nestedConfig, database)).to.equal("t.s.b = 'x'");
+      });
+    }
+    for (const database of ["BigQuery", "Postgresql", "NoQL", "TransactSQL", "Athena", "Trino", "Redshift"]) {
+      it(`${database}: 4 parts`, () => {
+        for (const sql of ["t.s.c.d = 'x'", "str = t.s.c.d"]) {
+          expect(load(sql, nestedConfig, database)).to.equal(sql);
+        }
+      });
+    }
+    for (const database of ["BigQuery", "Postgresql", "NoQL", "Athena", "Trino", "Redshift"]) {
+      it(`${database}: 5 parts`, () => {
+        expect(load("t.s.c.e.f = 'x'", nestedConfig, database)).to.equal("t.s.c.e.f = 'x'");
+      });
+    }
+
+    it("escape sequences are decoded in every part for BigQuery", () => {
+      expect(load("`\\x74`.`\\u0073`.`\\142` = 'x'", nestedConfig, "BigQuery")).to.equal("t.s.b = 'x'");
+    });
+
+    it("name without a table is not mixed up with a nested field", () => {
+      for (const database of ["BigQuery", "MySQL", "Postgresql"]) {
+        expect(load("b = 'x'", nestedConfig, database)).to.equal("b = 'x'");
+      }
+    });
+
+    it("unknown part is not skipped", () => {
+      for (const database of ["BigQuery", "MySQL", "Postgresql"]) {
+        const { tree } = SqlUtils.loadFromSql("t.b.x = 'x'", nestedConfig, { database });
+        expect(Utils.getTree(tree).children1[0].properties.field).to.equal("t.b.x");
+        // s.b exists, but t is not a schema
+        const config = getConfig({ t: struct({ a: text }), s: struct({ b: text }) });
+        const { tree: tree2 } = SqlUtils.loadFromSql("t.s.b = 'x'", config, { database });
+        expect(Utils.getTree(tree2).children1[0].properties.field).to.equal("t.s.b");
+      }
+    });
+
+    it("name of schema or database can be omitted in config", () => {
+      const config = getConfig({ tbl: struct({ col: text }), alias: { ...text, tableName: "tbl2" } });
+      for (const database of ["MySQL", "Postgresql", "TransactSQL", "Snowflake", "Trino"]) {
+        expect(load("db.tbl.col = 'x'", config, database)).to.equal("tbl.col = 'x'");
+        const { tree } = SqlUtils.loadFromSql("db.tbl2.alias = 'x'", config, { database });
+        expect(Utils.getTree(tree).children1[0].properties.field).to.equal("alias");
+      }
+      expect(load("db.dbo.tbl.col = 'x'", config, "TransactSQL")).to.equal("tbl.col = 'x'");
+    });
+
+    describe("schema is omitted only until the longest matching path or a known field", () => {
+      const tableB = struct({ b: { ...text, tableName: "s" } }); // tableName is legacy
+      for (const [title, fields, expected] of [
+        // [name of field in SQL, expected field]
+        ["longer path has priority over tableName", { t: struct({ s: struct({ b: text }) }), other: tableB }, {
+          "db.t.s.b": "t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "other.b",
+          "s.b": "other.b",
+        }],
+        ["longer path has priority over shorter one", { t: struct({ s: struct({ b: text }) }), s: struct({ b: text }) }, {
+          "db.t.s.b": "t.s.b",
+          "db.s.b": "s.b",
+          "db.dbo.s.b": "s.b",
+        }],
+        ["unknown subfield of a known field is not mixed up with a shorter path", { t: struct({ a: text }), s: struct({ b: text }) }, {
+          "db.t.s.b": "db.t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "s.b",
+        }],
+        ["unknown subfield of a known field is not mixed up with tableName", { t: struct({ a: text }), other: tableB }, {
+          "db.t.s.b": "db.t.s.b",
+          "t.s.b": "t.s.b",
+          "db.s.b": "other.b",
+          "db.dbo.s.b": "other.b",
+        }],
+        ["shorter path has priority over tableName", { s: struct({ b: text }), other: tableB }, {
+          "db.dbo.s.b": "s.b",
+          "db.s.b": "s.b",
+          "s.b": "s.b",
+        }],
+      ]) {
+        it(title, () => {
+          for (const sqlName in expected) {
+            const has4Parts = sqlName.split(".").length === 4;
+            for (const database of ["BigQuery", "Postgresql", "TransactSQL", "NoQL", "Athena", "Trino", "Redshift", ...(has4Parts ? [] : ["MySQL", "Snowflake"])]) {
+              const { tree, errors } = SqlUtils.loadFromSql(`${sqlName} = 'x'`, getConfig(fields), { database });
+              expect(errors, sqlName).to.eql([]);
+              expect(Utils.getTree(tree).children1[0].properties.field, `${database}: ${sqlName}`).to.equal(expected[sqlName]);
+            }
+          }
+        });
+      }
+    });
+
+    it("index of array is not ignored", () => {
+      for (const [sql, databases] of [
+        ["str[0] = 'x'", ["BigQuery", "Postgresql", "Snowflake", "Trino"]],
+        ["t.b[0] = 'x'", ["BigQuery", "Postgresql", "Snowflake", "Trino"]],
+        ["t.s.b[0] = 'x'", ["BigQuery", "Postgresql", "Snowflake", "Trino"]],
+        ["t.s[0].b = 'x'", ["BigQuery", "Hive", "Snowflake", "Athena"]],
+        ["t.b[OFFSET(0)] = 'x'", ["BigQuery"]],
+      ]) {
+        for (const database of databases) {
+          expectError(sql, nestedConfig, database, "Index of array is not supported");
+        }
+      }
+    });
+
+    it("schema of function is not ignored", () => {
+      const funcs = {
+        ...BasicFuncs,
+        dsLower: { ...BasicFuncs.LOWER, sqlFunc: "ds.LOWER" },
+      };
+      for (const database of ["BigQuery", "Postgresql", "MySQL", "Snowflake", "TransactSQL", "Trino"]) {
+        for (const sql of ["ds.LOWER(str) = 'x'", "ds.IF(str = 'a', 'x', 'y')", "ds.NOT(str = 'a')"]) {
+          expectError(sql, nestedConfig, database, sql.split("(")[0]);
+        }
+        expect(load("ds.LOWER(str) = 'x'", getConfig(nestedConfig.fields, funcs), database)).to.equal("ds.LOWER(str) = 'x'");
+      }
     });
   });
 
