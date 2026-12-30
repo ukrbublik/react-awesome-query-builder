@@ -62,14 +62,10 @@ export const autocompleteTestsFor = (uif, uifv, it, with_qb) => {
         expectOpened(true);
 
         setStep("search b");
-        await enterSearch("b");
-        if (uif === "mui") {
-          if (fetchSelectedValuesOnInit) {
-            expectOptions("a_A;b_B");
-          } else {
-            expectOptions("a_a;b_B");
-          }
-        }
+        const expectedSearchOptions = uif === "mui"
+          ? (fetchSelectedValuesOnInit ? "a_A;b_B" : "a_a;b_B")
+          : undefined;
+        await enterSearch("b", expectedSearchOptions);
         expectVisibleOptions("B");
         expectInput("b");
     

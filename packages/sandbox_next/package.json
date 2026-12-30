@@ -11,13 +11,13 @@
   "author": "Denis Oblogin <ukrbublik@gmail.com> (https://github.com/ukrbublik)",
   "main": "pages/index.tsx",
   "scripts": {
-    "build": "tsc && next build",
+    "build": "tsc && next build --webpack",
     "eslint": "eslint --ext .jsx --ext .js --ext .tsx --ext .ts ./pages/ ./components/ ./lib/",
     "preinstall": "node ./scripts/patch-versions.js",
-    "lint": "npm run eslint && npm run tsc && next lint",
+    "lint": "npm run eslint && npm run tsc",
     "lint-fix": "eslint --ext .jsx --ext .js --ext .tsx --ext .ts --fix ./pages/ ./components/ ./lib/",
     "preview": "PORT=3002 next start",
-    "start": "PORT=3002 next dev",
+    "start": "PORT=3002 next dev --webpack",
     "start-prod": "npm run build && npm run preview",
     "tsc": "tsc -p . --noEmit"
   },
@@ -44,30 +44,30 @@
     "@react-awesome-query-builder/mui": "workspace:^",
     "@react-awesome-query-builder/sql": "workspace:^",
     "@upstash/redis": "^1.31.1",
-    "iron-session": "^6.3.1",
+    "iron-session": "^9.1.1",
     "jsonfile": "^6.1.0",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.1",
     "nanoid": "^5.0.9",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "serialize-javascript": "^6.0.2"
+    "serialize-javascript": "^7.1.7"
   },
   "devDependencies": {
     "@babel/core": "^7.26.10",
     "@babel/preset-env": "^7.26.9",
     "@babel/preset-react": "^7.26.3",
     "@babel/preset-typescript": "^7.27.0",
-    "@next/eslint-plugin-next": "^14.2.3",
+    "@next/eslint-plugin-next": "^16.5.3",
     "@types/jsonfile": "^6.1.4",
     "@types/lodash": "^4.14.170",
     "@types/react": "^18.3.2",
     "@types/react-dom": "^18.3.0",
     "babel-loader": "^8.2.2",
     "babel-plugin-import": "^1.13.3",
-    "next": "^14.2.30",
+    "next": "^16.5.3",
     "sass": "^1.77.2",
     "typescript": "~5.4.5",
-    "webpack": "^5.98.0"
+    "webpack": "^5.114.5"
   },
   "readme": "README.md"
 }
