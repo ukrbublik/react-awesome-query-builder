@@ -1,5 +1,5 @@
 module.exports = {
   extends: [
-    'plugin:@next/next/recommended',
+    'plugin:@next/next/recommended-legacy',
   ]
 };

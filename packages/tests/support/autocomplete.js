@@ -364,7 +364,7 @@ export const getAutocompleteUtils = (uif, uifv) => {
     expect(open, `${step} - open`).to.eq(expectedOpen);
   };
 
-  const enterSearch = async (inputValue) => {
+  const enterSearch = async (inputValue, expectedOptions) => {
     const {ac} = ctx;
     if (uif == "mui") {
       ac.prop("onInputChange")(null, inputValue);
@@ -374,7 +374,16 @@ export const getAutocompleteUtils = (uif, uifv) => {
     } else {
       ac.prop("onSearch")(inputValue);
     }
-    await waitAndUpdate({increaseTimeout: 2});
+    if (expectedOptions === undefined) {
+      await waitAndUpdate({increaseTimeout: 2});
+    } else {
+      // A debounced search can update its options after the browser's next timer fires.
+      const deadline = Date.now() + 2000;
+      do {
+        await waitAndUpdate({timeout: 25});
+      } while (stringifyOptions() !== expectedOptions && Date.now() < deadline);
+      expectOptions(expectedOptions);
+    }
   };
 
   return {

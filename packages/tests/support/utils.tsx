@@ -612,11 +612,12 @@ const do_with_qb = async (
       await sleep(options.delayAfterRender);
     }
 
-    // @ts-ignore
-    await checks(qb, checkMeta);
-
-    // Destroy
-    await destroyQb();
+    try {
+      // @ts-ignore
+      await checks(qb, checkMeta);
+    } finally {
+      await destroyQb();
+    }
   } finally {
     setCurrentSkin(undefined);
   }

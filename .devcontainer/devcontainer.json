@@ -1,5 +1,5 @@
 {
-  "image": "mcr.microsoft.com/devcontainers/javascript-node:18",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:24",
   // "image": "mcr.microsoft.com/devcontainers/universal:2",
   "features": {
     "ghcr.io/kreemer/features/chrometesting:1": {

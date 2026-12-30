@@ -116,8 +116,8 @@
     "typescript": "~5.4.5"
   },
   "engines": {
-    "node": ">=18",
-    "pnpm": ">=8"
+    "node": "^22.13.0 || >=24",
+    "pnpm": ">=9"
   },
   "pnpm": {
     "allowedDeprecatedVersions": {
