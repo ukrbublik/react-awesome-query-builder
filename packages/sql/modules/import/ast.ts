@@ -391,6 +391,10 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
   const nameExpr = expr.name.name[0] ?? expr.name.schema;
   const nameType = nameExpr?.type as string;
   const firstName = nameExpr && getIdentifier(nameExpr, meta);
+  // tip: in other databases quoted name can't be used to call a built-in function, or is case-sensitive.
+  // Quoted name after a schema is a name of user function
+  const isQuotedBigQueryFunc = meta.sqlDialect === "BigQuery" && nameType === "backticks_quote_string"
+    && !(expr.name.name[0] && expr.name.schema);
   const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {
@@ -418,7 +422,7 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     } else {
       meta.errors.push(`Unexpected args for func NOT: ${JSON.stringify(expr.args?.value)}`);
     }
-  } else if (nameType === "default") {
+  } else if (nameType === "default" || isQuotedBigQueryFunc) {
     const flatizeArgs = firstName === "IF";
     const args = getArgs();
     if (!args) {
@@ -437,7 +441,7 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
     }
     return ret;
   } else {
-    meta.errors.push(`Unexpected function name ${JSON.stringify(expr.name.name)}`);
+    meta.errors.push(`Unexpected function name ${JSON.stringify(expr.name)}`);
   }
   return ret;
 };

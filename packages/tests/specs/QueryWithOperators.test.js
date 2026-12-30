@@ -1145,6 +1145,51 @@ describe("query with ops", () => {
             }
           });
         }
+        for (const [options, dialect] of [
+          [{ database: "BigQuery" }, undefined], [{ database: "BigQuery" }, "BigQuery"], [undefined, "BigQuery"]
+        ]) {
+          it(`functions, database: ${options?.database}, sqlDialect: ${dialect}`, () => {
+            const config = configs.with_sql_dialect(dialect)(configs.with_all_types(configs.with_funcs(BasicConfig)));
+            const importSql = (sql) => {
+              const { tree, errors } = SqlUtils.loadFromSql(sql, config, options);
+              return [tree && Utils.sqlFormat(tree, config), errors];
+            };
+            for (const [quoted, sql] of [
+              ["`LOWER`(str) = 'x'", "LOWER(str) = 'x'"],
+              ["`LOW\\u0045R`(str) = 'x'", "LOWER(str) = 'x'"],
+              ["`\\x4c\\117WER`(str) = 'x'", "LOWER(str) = 'x'"],
+              ["str = `LOW\\u0045R`('X')", "str = LOWER('X')"],
+              ["NOT `LOW\\u0045R`(str) = 'x'", "NOT (LOWER(str) = 'x')"],
+              ["`COAL\\u0045SCE`(str, '') = ''", "COALESCE(str, '') = ''"],
+            ]) {
+              const expected = importSql(sql);
+              expect(expected[0], sql).to.not.equal(undefined);
+              expect(expected[1], sql).to.eql([]);
+              expect(importSql(quoted), quoted).to.eql(expected);
+            }
+            const casesConfig = configs.with_case_value_field_text(config);
+            const [expectedSpel, spel] = ["IF(num = 1, 'a', 'b')", "`I\\x46`(num = 1, 'a', 'b')"].map(sql => {
+              const { tree, errors } = SqlUtils.loadFromSql(sql, casesConfig, options);
+              expect(errors, sql).to.eql([]);
+              return Utils.spelFormat(tree, casesConfig);
+            });
+            expect(expectedSpel).to.equal("(num == 1 ? 'a' : 'b')");
+            expect(spel).to.equal(expectedSpel);
+            // user function LOWER from dataset `ds`, unknown function, NOT is not a function
+            for (const sql of ["`ds`.`LOWER`(str) = 'x'", "`ds.LOWER`(str) = 'x'", "`LOW\\\\u0045R`(str) = 'x'", "`NOT`(num = 1)"]) {
+              const [res, errors] = importSql(sql);
+              expect(res, sql).to.equal(undefined);
+              expect(errors, sql).to.not.eql([]);
+            }
+          });
+        }
+        it("quoted functions are not supported for other databases", () => {
+          for (const database of ["MySQL", "Hive", "Sqlite"]) {
+            const { tree, errors } = SqlUtils.loadFromSql("`LOWER`(str) = 'x'", configs.with_all_types(configs.with_funcs(BasicConfig)), { database });
+            expect(tree).to.equal(undefined);
+            expect(errors.join()).to.contain("Unexpected function name");
+          }
+        });
         it("sqlDialect has priority over database", () => {
           for (const dialect of ["MySQL", "PostgreSQL"]) {
             expect(load("`a\\u0041` = 'abc'", ["a\\u0041"], { database: "BigQuery" }, dialect)).to.eql([["a\\u0041", "abc"]]);
