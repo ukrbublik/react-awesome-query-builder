@@ -29,6 +29,27 @@ describe("query with switch-case", () => {
     });
   });
 
+  describe("cases that can't be imported from SQL", () => {
+    const configFns = [configs.with_all_types, configs.with_cases];
+    const likeError = "Can't import LIKE pattern 'abc'. Supported patterns: '%text%', 'text%', '%text'";
+    const funcErrors = ["Unexpected func: FOO()", "Unexpected arg: FOO()"];
+    const cases: Array<[string, string[]]> = [
+      ["IF(str LIKE 'abc', 'yes', 'no')", [likeError]],
+      ["IF(NOT (str LIKE 'abc'), 'yes', 'no')", [likeError]],
+      ["IF(num = 1, 'one', IF(str LIKE 'abc', 'yes', 'no'))", [likeError]],
+      ["IF(str LIKE 'abc', 'yes', IF(num = 1, 'one', 'no'))", [likeError]],
+      ["IF(str LIKE 'abc' OR (str LIKE 'abc' AND str LIKE 'abc'), 'yes', 'no')", [likeError, likeError, likeError]],
+      ["IF(num = 1, FOO(1), 'no')", funcErrors],
+      ["IF(num = 1, 'yes', FOO(1))", funcErrors],
+    ];
+    for (const [sql, errors] of cases) {
+      describe(sql, () => {
+        // entire expression is skipped
+        export_checks(configFns, `SELECT ${sql}`, "SQL", { spel: undefined, logic: undefined }, errors);
+      });
+    }
+  });
+
   describe("1 case and 1 default", () => {
     export_checks([configs.with_all_types, configs.with_cases], inits.spel_with_cases_simple, "SpEL", {
       logic:
