@@ -25,10 +25,11 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           #cache: 'pnpm'
-      - run: pnpm i --frozen-lockfile
-      - name: Lerna - bump version
+      - name: Bump version
         id: bump
-        run: npx lerna version ${{ inputs.new_version }} --no-push --no-git-tag-version --yes
+        run: node ./scripts/bump-version.js "$NEW_VERSION"
+        env:
+          NEW_VERSION: ${{ inputs.new_version }}
       - name: Git identity
         run: |
           git config --global user.name '${GITHUB_ACTOR}'
