@@ -14,93 +14,41 @@ SqlString.trim = (val) => {
     return val;
 };
 
-SqlString.canEscapeStr = (val, sqlDialect = undefined) => {
-  return !(sqlDialect === "PostgreSQL" && typeof val === "string" && val.includes("\0"));
-};
-
-// Escapes value to be used as SQL literal
-// Can throw, see `canEscapeStr`
-SqlString.escapeStr = (val, sqlDialect = undefined) => {
-  if (sqlDialect === "PostgreSQL" && typeof val === "string") {
-    // With `standard_conforming_strings` (on by default) \ is a regular char, and only ' should be escaped (doubled)
-    // Char with code zero can't be represented
-    // https://www.postgresql.org/docs/current/sql-syntax-lexical.html#SQL-SYNTAX-STRINGS
-    if (!SqlString.canEscapeStr(val, sqlDialect)) {
-      throw new Error("PostgreSQL doesn't support character with code zero in strings");
-    }
-    return "'" + val.replace(/'/g, "''") + "'";
+SqlString.unescapeLike = (val, sqlDialect = undefined) => {
+  if (typeof val !== "string") {
+    return val;
   }
-  const res = SqlString.escape(val);
-  if (sqlDialect === "BigQuery" && typeof val === "string") {
-    // \0 and \Z are not valid in BigQuery
-    return res.replace(/\\([^])/g, (found, char) => ({ "0": "\\x00", "Z": "\\x1a" }[char] ?? found));
+  let res = val;
+  // unescape % and _
+  if (sqlDialect === "BigQuery") {
+    // https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
+    res = res.replace(/\\\\([%_])/g, "$1");
+  } else {
+    res = res.replace(/\\([%_])/g, "$1");
   }
   return res;
 };
 
-const SQL_UNESCAPE_MAP = { "0": "\0", "b": "\b", "t": "\t", "n": "\n", "r": "\r", "Z": "\x1a" };
-
-// https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#escape_sequences
-const BIGQUERY_UNESCAPE_MAP = { "a": "\x07", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v" };
-const BIGQUERY_ESCAPE_REGEX = /\\(?:([0-7]{3})|[xX]([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([abfnrtv\\?"'`]))/g;
-
-const unescapeBigQueryStr = (val) => {
-  // tip: unknown sequences are not valid, so keep them as is
-  return val.replace(BIGQUERY_ESCAPE_REGEX, (found, oct, hex, u4, u8, char) => {
-    if (char) {
-      return BIGQUERY_UNESCAPE_MAP[char] ?? char;
-    }
-    const code = oct ? parseInt(oct, 8) : parseInt(hex ?? u4 ?? u8, 16);
-    return code <= 0x10FFFF ? String.fromCodePoint(code) : found;
-  });
-};
-
-// Opposite to `escapeStr`
-// `val` is a content of string literal without wrapping quotes
-SqlString.unescapeStr = (val, sqlDialect = undefined, quote = "'") => {
-  if (typeof val !== "string") {
-    return val;
-  }
-  if (sqlDialect === "PostgreSQL") {
-    return val.split(quote + quote).join(quote);
-  }
-  if (sqlDialect === "BigQuery") {
-    return unescapeBigQueryStr(val);
-  }
-  return val.replace(/\\([^])|''|""/g, (found, char) => {
-    if (char === undefined) {
-      return found === quote + quote ? quote : found;
-    }
-    // tip: \% and \_ are not changed, they make sense only for LIKE
-    // https://dev.mysql.com/doc/refman/8.4/en/string-literals.html
-    return char === "%" || char === "_" ? found : (SQL_UNESCAPE_MAP[char] ?? char);
-  });
-};
-
-// `pattern` is a LIKE pattern without leading/trailing %, already processed with `unescapeStr`
-SqlString.unescapeLike = (pattern, _sqlDialect = undefined) => {
-  if (typeof pattern !== "string") {
-    return pattern;
-  }
-  return pattern.replace(/\\([^])/g, "$1");
-};
-
-// Returns SQL literal with LIKE pattern
 SqlString.escapeLike = (val, any_start = true, any_end = true, sqlDialect = undefined) => {
   if (typeof val !== "string") {
     return val;
   }
-  // LIKE has its own level of escaping with \
-  let pattern = val.replace(/[%_\\]/g, "\\$&");
-  // wrap with % for LIKE
-  pattern = (any_start ? "%" : "") + pattern + (any_end ? "%" : "");
-  const res = SqlString.escapeStr(pattern, sqlDialect);
-  if (sqlDialect === "PostgreSQL" || sqlDialect === "BigQuery") {
+  // normal escape
+  let res = SqlString.escape(val);
+  // unwrap ''
+  res = SqlString.trim(res);
+  // escape % and _
+  if (sqlDialect === "BigQuery") {
     // https://cloud.google.com/bigquery/docs/reference/standard-sql/operators#like_operator
-    return res;
+    res = res.replace(/[%_\\]/g, "\\\\$&");
+  } else {
+    res = res.replace(/[%_]/g, "\\$&");
   }
-  // MySQL treats \% same as \\% (and \_ same as \\_), so use shorter form
-  return res.replace(/\\\\([%_])/g, "\\$1");
+  // wrap with % for LIKE
+  res = (any_start ? "%" : "") + res + (any_end ? "%" : "");
+  // wrap ''
+  res = "'" + res + "'";
+  return res;
 };
 
 export const sqlEmptyValue = (fieldDef) => {

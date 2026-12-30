@@ -536,7 +536,7 @@ Wrapping in `div.query-builder-container` is necessary for correct drag-n-drop s
   Convert query value from [Spring Expression Language (SpEL)](https://docs.spring.io/spring-framework/docs/3.2.x/spring-framework-reference/html/expressions.html) format to internal Immutable format. 
 
   #### `loadFromSql`
-  `SqlUtils.loadFromSql (string, config, options?) -> {tree: Immutable, errors: string[], warnings: string[]}`  
+  `SqlUtils.loadFromSql (string, config) -> {tree: Immutable, errors: string[]}`  
   Convert query value from SQL format to internal Immutable format.  
   Requires import of `@react-awesome-query-builder/sql`:  
   `import { SqlUtils } from "@react-awesome-query-builder/sql"`

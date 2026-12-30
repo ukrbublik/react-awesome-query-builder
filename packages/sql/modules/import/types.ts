@@ -1,4 +1,4 @@
-import { Func, FuncValue, RuleValue, SimpleValue, SqlDialect, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
+import { Func, FuncValue, RuleValue, SimpleValue, SqlImportFunc, ValueSource } from "@react-awesome-query-builder/core";
 import type {
   ExpressionValue, ExprList, LocationRange, ValueExpr,
 } from "node-sql-parser";
@@ -37,9 +37,6 @@ export interface Conv {
   valueFuncs: Record<string, SqlImportFunc[]>;
 }
 
-// Databases with own rules for escape sequences in string literals. Can be used only for import
-export type StringDialect = SqlDialect | "Snowflake" | "Hive" | "Redshift";
-
 export interface Meta {
   // out meta
   errors: string[];
@@ -47,9 +44,6 @@ export interface Meta {
   convertedObj?: OutSelect;
 
   // call meta
-  sqlDialect?: StringDialect; // defines how string literals are escaped
-  noLikeEscape?: boolean; // true if there is no default escape char for LIKE
-  hasLikeBrackets?: boolean; // true if LIKE supports [abc], [^abc]
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;
@@ -99,5 +93,4 @@ export interface OperatorObj {
   operator: string;
   children: Array<any>;
   operatorOptions?: Record<string, any>;
-  error?: string;
 }

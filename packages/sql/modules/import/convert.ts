@@ -47,18 +47,14 @@ export const convertToTree = (
   return res;
 };
 
-const convertTernary = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonSwitchGroup | undefined => {
+const convertTernary = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonSwitchGroup => {
   const { ternaryChildren } = logic;
   const cases = (ternaryChildren ?? []).map(([cond, val]) => {
     return buildCase(cond, val, conv, config, meta, logic);
-  });
-  if (cases.some(c => !c) || meta.errors.length) {
-    // tip: Omitting a single case, or a part of its condition, would change the result, so skip the entire expression. Errors are already reported
-    return undefined;
-  }
+  }) as JsonCaseGroup[];
   return {
     type: "switch_group",
-    children1: cases as JsonCaseGroup[],
+    children1: cases,
   };
 };
 
@@ -67,9 +63,12 @@ const buildCase = (cond: OutLogic | undefined, val: OutLogic, conv: Conv, config
 
   let caseI: JsonCaseGroup | undefined;
   if (cond) {
-    caseI = convertToTree(cond, conv, config, meta, parentLogic, true) as JsonCaseGroup | undefined;
-    if (caseI) {
+    caseI = convertToTree(cond, conv, config, meta, parentLogic, true) as JsonCaseGroup;
+    if (caseI && caseI.type) {
       caseI.type = "case_group";
+    } else {
+      meta.errors.push(`Unexpected case: ${JSON.stringify(caseI)}`);
+      caseI = undefined;
     }
   } else {
     caseI = {
@@ -78,27 +77,22 @@ const buildCase = (cond: OutLogic | undefined, val: OutLogic, conv: Conv, config
     };
   }
 
-  if (!caseI || !valProperties) {
-    return undefined;
+  if (caseI) {
+    caseI.properties = {
+      ...caseI.properties,
+      ...valProperties,
+    };
   }
-
-  caseI.properties = {
-    ...caseI.properties,
-    ...valProperties,
-  };
 
   return caseI;
 };
 
-const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: OutLogic, parentLogic?: OutLogic): CaseGroupProperties | undefined => {
+const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: OutLogic, parentLogic?: OutLogic): CaseGroupProperties => {
   const caseValueFieldConfig = Utils.ConfigUtils.getFieldConfig(config, "!case_value") as FieldConfigExt;
   const widget = caseValueFieldConfig?.mainWidget!;
   const widgetConfig = config.widgets[widget] as BaseWidget;
-  const convVal = convertArg(val, conv, config, meta, parentLogic);
-  if (!convVal) {
-    return undefined;
-  }
-  if (convVal.valueSrc === "value") {
+  const convVal = convertArg(val, conv, config, meta, parentLogic)!;
+  if (convVal && convVal.valueSrc === "value") {
     // @ts-ignore
     convVal.valueType = (widgetConfig.type || caseValueFieldConfig.type || convVal.valueType);
   }
@@ -111,14 +105,10 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
   return valProperties;
 };
 
-const convertConj = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonGroup | undefined => {
+const convertConj = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonGroup => {
   const { conj, children } = logic;
   const conjunction = conv.conjunctions[conj!];
   const convChildren = (children || []).map(a => convertToTree(a, conv, config, meta, logic)).filter(c => !!c) as JsonGroup[];
-  if (children?.length && !convChildren.length) {
-    // nothing can be converted, errors are already reported
-    return undefined;
-  }
   const res: JsonGroup = {
     type: "group",
     properties: {
@@ -185,10 +175,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
 
   // tip: Even if opKeys.length === 1, still try to use `convertOpFunc` to let `sqlImport` be applied first (eg. `not_like` op)
   const convFuncOp = convertOpFunc(logic, conv, config, meta, parentLogic)!;
-  if (convFuncOp?.error) {
-    meta.errors.push(convFuncOp.error);
-    return undefined;
-  } else if (convFuncOp) {
+  if (convFuncOp) {
     opKey = convFuncOp.operator!;
     convChildren = convFuncOp.children;
     operatorOptions = convFuncOp.operatorOptions;
@@ -234,12 +221,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     return undefined;
   }
 
-  if (convChildren?.some(c => !c)) {
-    // tip: Rule without one of operands is incomplete and will be removed by validation. Errors are already reported
-    return undefined;
-  }
-
-  const [left, ...right] = convChildren || [];
+  const [left, ...right] = (convChildren || []).filter(c => !!c);
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -336,10 +318,6 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       value: field,
     };
   } else if (logic?.children && logic._type === "expr_list") {
-    if (!logic.values) {
-      meta.errors.push(`Only list of values of one type is supported, but got (${logic.children.map(ch => String(ch.value ?? ch.field ?? getLogicDescr(ch))).join(", ")})`);
-      return undefined;
-    }
     return {
       valueSrc: "value",
       valueType: "multiselect",
@@ -399,10 +377,6 @@ const useImportFunc = (
         children: (parsed as OutLogic).children?.map(ch => convertArg(ch, conv, config, meta, logic)),
         operatorOptions: parsed.operatorOptions,
       } as OperatorObj;
-    } else if (meta.outType === "op" && parsed?.error) {
-      return {
-        error: parsed.error as string,
-      } as OperatorObj;
     } else if (parsed?.args) {
       const funcConfig = Utils.ConfigUtils.getFuncConfig(config, funcKey);
       const args: FuncArgsObj = {};
@@ -437,19 +411,15 @@ const useImportFunc = (
 
 
 const convertOpFunc = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): OperatorObj | undefined => {
-  let unsupported: OperatorObj | undefined;
   for (const opKey in conv.opFuncs) {
     for (const f of conv.opFuncs[opKey]) {
-      const parsed = useImportFunc(f, logic, conv, config, {...meta, opKey: opKey, outType: "op"}) as OperatorObj | undefined;
-      if (parsed?.error) {
-        // other operator can support it
-        unsupported ??= parsed;
-      } else if (parsed) {
-        return parsed;
+      const parsed = useImportFunc(f, logic, conv, config, {...meta, opKey: opKey, outType: "op"});
+      if (parsed) {
+        return parsed as OperatorObj;
       }
     }
   }
-  return unsupported;
+  return undefined;
 };
 
 const convertValueFunc = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {
