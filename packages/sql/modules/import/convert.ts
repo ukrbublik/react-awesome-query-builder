@@ -155,6 +155,13 @@ const groupToMaybeRuleGroup = (grp: JsonGroup, config: Config): JsonRuleGroup | 
   return grp;
 };
 
+// Operator should be configured and allowed for the field, otherwise rule will be removed on sanitizing the tree
+const canUseOperator = (opKey: string | undefined, field: RuleProperties["field"], config: Config): boolean => {
+  if (!opKey || !field || !config.operators[opKey]) return false;
+  const fieldConfig = Utils.ConfigUtils.getFieldConfig(config, field) as FieldConfigExt | null;
+  return !!fieldConfig?.operators?.includes(opKey);
+};
+
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
   let opKeys = conv.operators[logic.operator!];
   let opKey = opKeys?.[0];
@@ -232,8 +239,8 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);
   // const opCardinality = opDef?.cardinality;
   const opValueTypes = opDef?.valueTypes;
-  if (logic.not && opDef?.reversedOp && config.settings.reverseOperatorsForNot) {
-    properties.operator = opDef.reversedOp;
+  if (logic.not && config.settings.reverseOperatorsForNot && canUseOperator(opDef?.reversedOp, properties.field, config)) {
+    properties.operator = opDef!.reversedOp;
     logic.not = false;
   }
 

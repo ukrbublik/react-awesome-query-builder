@@ -514,15 +514,41 @@ describe("query with ops", () => {
       ["num = 1 AND NOT (num = 2)", "(num = 1 AND NOT (num = 2))", "(num = 1 AND num <> 2)"],
       ["num = 1 AND NOT (str LIKE '%abc%')", "(num = 1 AND NOT (str LIKE '%abc%'))", "(num = 1 AND str NOT LIKE '%abc%')"],
       ["num = 1 AND NOT (num = 2 OR str = 'a')", "(num = 1 AND NOT (num = 2 OR str = 'a'))"],
+      ["NOT (LOWER(str) = 'a')", "NOT (LOWER(str) = 'a')", "LOWER(str) <> 'a'"],
     ];
     for (const [sql, expected, expectedReversed] of cases) {
       describe(sql, () => {
-        export_checks([configs.with_all_types], sql, "SQL", { sql: expected });
+        export_checks([configs.with_all_types, configs.with_funcs], sql, "SQL", { sql: expected });
       });
       describe(`${sql} with reverseOperatorsForNot`, () => {
-        export_checks([configs.with_all_types, configs.with_reverse_operators], sql, "SQL", { sql: expectedReversed ?? expected });
+        export_checks([configs.with_all_types, configs.with_funcs, configs.with_reverse_operators], sql, "SQL", { sql: expectedReversed ?? expected });
       });
     }
+
+    describe("with reverseOperatorsForNot if reversed operator can't be used", () => {
+      const with_equal_only = (BasicConfig) => ({
+        ...BasicConfig,
+        fields: {
+          ...BasicConfig.fields,
+          num: { ...BasicConfig.fields.num, operators: ["equal"] },
+        },
+      });
+      const without_not_equal = (BasicConfig) => {
+        const { not_equal: _, ...operators } = BasicConfig.operators;
+        return { ...BasicConfig, operators };
+      };
+      for (const [name, configFn] of Object.entries({ with_equal_only, without_not_equal })) {
+        const configFns = [configs.with_all_types, configs.with_reverse_operators, configFn];
+        for (const [sql, expected] of [
+          ["NOT (num = 2)", "NOT (num = 2)"],
+          ["str LIKE '%a%' AND NOT (num = 2)", "(str LIKE '%a%' AND NOT (num = 2))"],
+        ]) {
+          describe(`${name}: ${sql}`, () => {
+            export_checks(configFns, sql, "SQL", { sql: expected });
+          });
+        }
+      }
+    });
 
     describe("group of fields", () => {
       const sql = "NOT (results.slider = 22 AND results.stock = true)";
