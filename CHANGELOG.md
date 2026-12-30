@@ -9,6 +9,7 @@
     - Strings with escaped quotes and backslashes are unescaped on import from SQL
     - `LIKE` patterns that can't be represented with "Contains", "Starts with" or "Ends with" (eg. `'abc'`, `'a%c'`, `'%a_c%'`) cause an import error. Before, they were imported with a different meaning
     - `IF()` with a condition or a value that can't be imported causes an import error instead of a broken tree
+    - Comparison with an operand that can't be imported (eg. unknown function) is skipped with an import error instead of creating an incomplete rule
     - Added `escapeStr()`, `canEscapeStr()` and `unescapeStr()` to `Utils.ExportUtils.SqlString`. `unescapeLike()` now expects a string processed with `unescapeStr()`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
 - 6.7.0

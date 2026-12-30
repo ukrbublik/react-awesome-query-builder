@@ -556,6 +556,21 @@ describe("query with ops", () => {
     });
   });
 
+  describe("operands that can't be imported from SQL", () => {
+    const funcErrors = ["Unexpected func: FOO()", "Unexpected arg: FOO()"];
+    for (const [sql, errors] of [
+      ["num = FOO(1)", funcErrors],
+      ["num BETWEEN FOO(1) AND 5", funcErrors],
+      ["num BETWEEN 1 AND FOO(5)", funcErrors],
+      ["color IN ('yellow', FOO(1))", ["Only list of values of one type is supported, but got (yellow, FOO())"]],
+    ]) {
+      describe(sql, () => {
+        export_checks([configs.with_all_types], sql, "SQL", { sql: undefined }, errors);
+        export_checks([configs.with_all_types], `num = 1 AND ${sql}`, "SQL", { sql: "num = 1" }, errors);
+      });
+    }
+  });
+
   describe("LIKE escape", () => {
     export_checks([configs.with_all_types], "str LIKE '%h\\%\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\%\\_h%'",

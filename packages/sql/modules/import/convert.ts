@@ -229,7 +229,12 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     return undefined;
   }
 
-  const [left, ...right] = (convChildren || []).filter(c => !!c);
+  if (convChildren?.some(c => !c)) {
+    // tip: Rule without one of operands is incomplete and will be removed by validation. Errors are already reported
+    return undefined;
+  }
+
+  const [left, ...right] = convChildren || [];
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -326,6 +331,10 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       value: field,
     };
   } else if (logic?.children && logic._type === "expr_list") {
+    if (!logic.values) {
+      meta.errors.push(`Only list of values of one type is supported, but got (${logic.children.map(ch => String(ch.value ?? ch.field ?? getLogicDescr(ch))).join(", ")})`);
+      return undefined;
+    }
     return {
       valueSrc: "value",
       valueType: "multiselect",

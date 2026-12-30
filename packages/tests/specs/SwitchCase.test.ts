@@ -33,12 +33,17 @@ describe("query with switch-case", () => {
     const configFns = [configs.with_all_types, configs.with_cases];
     const likeError = "Can't import LIKE pattern 'abc'. Supported patterns: '%text%', 'text%', '%text'";
     const funcErrors = ["Unexpected func: FOO()", "Unexpected arg: FOO()"];
+    const listErrors = ["Only list of values of one type is supported, but got (yellow, FOO())"];
     const cases: Array<[string, string[]]> = [
       ["IF(str LIKE 'abc', 'yes', 'no')", [likeError]],
       ["IF(NOT (str LIKE 'abc'), 'yes', 'no')", [likeError]],
       ["IF(num = 1, 'one', IF(str LIKE 'abc', 'yes', 'no'))", [likeError]],
       ["IF(str LIKE 'abc', 'yes', IF(num = 1, 'one', 'no'))", [likeError]],
       ["IF(str LIKE 'abc' OR (str LIKE 'abc' AND str LIKE 'abc'), 'yes', 'no')", [likeError, likeError, likeError]],
+      ["IF(num = FOO(1), 'yes', 'no')", funcErrors],
+      ["IF(NOT (num = FOO(1)), 'yes', 'no')", funcErrors],
+      ["IF(num BETWEEN FOO(1) AND 5, 'yes', 'no')", funcErrors],
+      ["IF(color IN ('yellow', FOO(1)), 'yes', 'no')", listErrors],
       ["IF(num = 1, FOO(1), 'no')", funcErrors],
       ["IF(num = 1, 'yes', FOO(1))", funcErrors],
     ];
