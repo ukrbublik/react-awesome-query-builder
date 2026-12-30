@@ -6,6 +6,12 @@ import type {
 declare module "node-sql-parser" {
   export interface BaseExpr {
     parentheses?: boolean;
+    collate?: object | null; // for column, function, expression in parentheses
+    suffix?: { collate?: object | null } | null; // for value
+  }
+  export interface Select {
+    set_op?: string;
+    collate?: object | null;
   }
   export interface BinaryExpr extends BaseExpr {
     type: "binary_expr";
