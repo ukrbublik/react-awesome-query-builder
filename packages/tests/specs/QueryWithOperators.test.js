@@ -506,6 +506,77 @@ describe("query with ops", () => {
     });
   });
 
+  describe("list operators with multiple values in ElasticSearch", () => {
+    const listRule = (field, operator, values) => ({
+      type: "rule",
+      properties: { field, operator, value: [ values ], valueSrc: [ "value" ], valueType: [ "multiselect" ] },
+    });
+    const numRule = {
+      type: "rule",
+      properties: { field: "num", operator: "equal", value: [ 2 ], valueSrc: [ "value" ], valueType: [ "number" ] },
+    };
+    const group = (conjunction, children1) => ({ type: "group", properties: { conjunction }, children1 });
+    const colors = { "terms": { "color": [ "yellow", "green" ] } };
+    const num2 = { "term": { "num": 2 } };
+
+    describe("select_any_in", () => {
+      export_checks([configs.with_all_types], group("AND", [ listRule("color", "select_any_in", ["yellow", "green"]), numRule ]), "default", {
+        elasticSearch: { "bool": { "must": [ colors, num2 ] } },
+        // tip: syntax of "terms" is same for ES 6 and 7, unlike "term"
+        elasticSearch7: { "bool": { "must": [ colors, { "term": { "num": { "value": 2 } } } ] } },
+      });
+    });
+
+    describe("select_not_any_in", () => {
+      export_checks([configs.with_all_types], group("OR", [ listRule("color", "select_not_any_in", ["yellow", "green"]), numRule ]), "default", {
+        elasticSearch: { "bool": { "should": [ { "bool": { "must_not": colors } }, num2 ] } },
+      });
+    });
+
+    describe("multiselect_contains", () => {
+      export_checks([configs.with_all_types], group("AND", [ listRule("multicolor", "multiselect_contains", ["yellow", "green"]) ]), "default", {
+        elasticSearch: { "bool": { "must": [ { "terms": { "multicolor": [ "yellow", "green" ] } } ] } },
+      });
+    });
+
+    describe("multiselect_equals", () => {
+      export_checks([configs.with_all_types], group("OR", [ listRule("multicolor", "multiselect_equals", ["yellow", "green"]), numRule ]), "default", {
+        elasticSearch: {
+          "bool": {
+            "should": [
+              { "bool": { "must": [ { "term": { "multicolor": "yellow" } }, { "term": { "multicolor": "green" } } ] } },
+              num2,
+            ]
+          }
+        },
+      });
+    });
+
+    describe("multiselect_not_equals", () => {
+      export_checks([configs.with_all_types], group("AND", [ listRule("multicolor", "multiselect_not_equals", ["yellow", "green"]) ]), "default", {
+        elasticSearch: {
+          "bool": {
+            "must": [
+              {
+                "bool": {
+                  "must_not": {
+                    "bool": { "must": [ { "term": { "multicolor": "yellow" } }, { "term": { "multicolor": "green" } } ] }
+                  }
+                }
+              }
+            ]
+          }
+        },
+      });
+    });
+
+    describe("empty selection is ignored", () => {
+      export_checks([configs.with_all_types], group("AND", [ listRule("color", "select_any_in", []), numRule ]), "default", {
+        elasticSearch: { "bool": { "must": [ num2 ] } },
+      });
+    });
+  });
+
   describe("LIKE escape for BigQuery", () => {
     export_checks([configs.with_all_types, configs.with_sql_dialect("BigQuery")], "str LIKE '%h\\\\%\\\\_h%'", "SQL", {
       "sql": "str LIKE '%h\\\\%\\\\_h%'",

@@ -179,12 +179,6 @@ function determineField(fieldName, config) {
   return fieldName;
 }
 
-function formatTermValue(fieldName, value, syntax) {
-  return syntax === ES_7_SYNTAX
-    ? { [fieldName]: { value } }
-    : { [fieldName]: value };
-}
-
 function buildParameters(queryType, value, operator, fieldName, config, syntax) {
   const textField = determineField(fieldName, config);
   switch (queryType) {
@@ -201,10 +195,14 @@ function buildParameters(queryType, value, operator, fieldName, config, syntax) 
     return { [textField]: value[0] };
 
   case "term":
-    return formatTermValue(fieldName, value[0], syntax);
+    return syntax === ES_7_SYNTAX
+      ? { [fieldName]: {
+        value: value[0]
+      }} : { [fieldName]: value[0] };
 
   case "terms":
-    return formatTermValue(fieldName, value, syntax);
+    // tip: unlike "term", syntax is same for ES 6 and 7
+    return { [fieldName]: value };
 
   //todo: not used
   // need to add geo type into RAQB or remove this code
@@ -288,15 +286,14 @@ function buildEsRule(fieldName, value, operator, config, valueSrc, syntax) {
   };
   const negate = (clause) => ({ bool: { must_not: clause } });
 
-  if (listValues) {
+  let clause;
+  if (listValues && queryType !== "terms") {
+    // Only "terms" accepts a list. For other query types every selected value should match
     const clauses = listValues.map(val => buildClause([val]));
-    if (!not)
-      return clauses;
-    // Exclude every selected value together so the group can negate the whole rule.
-    return clauses.length === 1 ? [negate(clauses[0])] : negate(clauses);
+    clause = clauses.length === 1 ? clauses[0] : { bool: { must: clauses } };
+  } else {
+    clause = buildClause(listValues ?? value);
   }
-
-  const clause = buildClause(value);
   return not ? negate(clause) : clause;
 }
 
@@ -363,8 +360,7 @@ export function elasticSearchFormat(tree, config, syntax = ES_6_SYNTAX) {
       return;
     }
 
-    const normalizedValue = value && Array.isArray(value[0]) ? value[0] : value;
-    return buildEsRule(field, normalizedValue, operator, extendedConfig, valueSrc, syntax);
+    return buildEsRule(field, value, operator, extendedConfig, valueSrc, syntax);
   }
 
   if (type === "group" || type === "rule_group") {
