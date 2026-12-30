@@ -1578,6 +1578,61 @@ describe("query with ops", () => {
       }
     });
 
+    it("operand that validation would replace is reported", () => {
+      const withFields = (fields, settings) => ({
+        ...config,
+        fields: { ...config.fields, ...fields },
+        settings: { ...config.settings, ...settings },
+      });
+      // invalid value is replaced with a default value
+      const title = { ...text, fieldSettings: { defaultValue: "b" } };
+      const conf = withFields({ title });
+      for (const op of ["=", "<>"]) {
+        expectError(`title ${op} "title"`, "Can't compare field title with itself", "Sqlite", conf);
+      }
+      expectError("title <> LOWER(num)",
+        "Invalid value of arg String for func Lowercase: Field num is of type number, but expected text", "Sqlite", conf);
+      expect(load("title <> \"b\"", "Sqlite", conf)).to.eql([["title", "not_equal", { field: "b" }]]);
+
+      // constant is changed to fit the limits
+      const score = { type: "number", fieldSettings: { min: 0, max: 10 } };
+      expectError("score BETWEEN num AND 11", "Value 11 should be from 0 to 10", "Sqlite", withFields({ score }));
+      expect(load("score BETWEEN num AND 10", "Sqlite", withFields({ score })).length).to.equal(1);
+      // tip: with this setting the constant is not changed, and user can see the error
+      const confWithErrors = withFields({ score, title }, { showErrorMessage: true });
+      expect(load("score BETWEEN num AND 11", "Sqlite", confWithErrors)).to.eql([["score", "between", { field: "num" }, 11]]);
+      expectError("title <> \"title\"", "Can't compare field title with itself", "Sqlite", confWithErrors);
+      expectError("title <> LOWER(5)", /^Invalid value of arg String for func Lowercase: Value should have JS type string/, "Sqlite", confWithErrors);
+
+      // argument of a function
+      const funcs = {
+        ...BasicFuncs,
+        LEFT: {
+          label: "Left", sqlFunc: "LEFT", returnType: "text",
+          args: {
+            str: { type: "text", valueSources: ["value", "field"] },
+            len: { type: "number", valueSources: ["value"], defaultValue: 1, fieldSettings: { max: 5 } },
+          },
+        },
+      };
+      const confWithFunc = { ...config, funcs };
+      expect(load("str = LEFT(b, 5)", "MySQL", confWithFunc).length).to.equal(1);
+      expectError("str = LEFT(b, 6)",
+        "Invalid value of arg len for func Left: Value 6 should be less than or equal to 5", "MySQL", confWithFunc);
+      expectError("str = LEFT(b, 'x')", /^Invalid value of arg len for func Left: Value should have JS type number/, "MySQL", confWithFunc);
+      expectError("LEFT(b, 6) = str", /Value 6 should be less than or equal to 5$/, "MySQL", confWithFunc);
+      // value of a case
+      const confWithCases = {
+        ...confWithFunc,
+        settings: { ...config.settings, caseValueField: { type: "text", valueSources: ["value", "func"] } },
+      };
+      const importCaseErrors = (sql) => SqlUtils.loadFromSql(sql, confWithCases, { database: "MySQL" }).errors;
+      expect(importCaseErrors("IF(num = 1, LEFT(b, 5), 'y')")).to.eql([]);
+      expect(importCaseErrors("IF(num = 1, LEFT(b, 6), 'y')")).to.eql([
+        "Invalid value of arg len for func Left: Value 6 should be less than or equal to 5"
+      ]);
+    });
+
     it("value of a case that can't be used is reported", () => {
       const withValueSources = (valueSources) => ({
         ...config,
