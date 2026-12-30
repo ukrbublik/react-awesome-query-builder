@@ -835,6 +835,56 @@ describe("query with ops", () => {
       });
     }
 
+    describe("unsupported LIKE patterns", () => {
+      const error = (pattern) => `Can't import LIKE pattern '${pattern}'. Supported patterns: '%text%', 'text%', '%text'`;
+      for (const dialect of ["MySQL", "PostgreSQL"]) {
+        const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
+        for (const pattern of ["abc", String.raw`abc\%`, "a%c", "a_c", "a%c%", "%a%c", "%a_c%", "_abc%", "%abc_"]) {
+          for (const op of ["LIKE", "NOT LIKE"]) {
+            describe(`${dialect}: ${op} '${pattern}'`, () => {
+              export_checks(configFns, `str ${op} '${pattern}'`, "SQL", {}, [error(pattern)]);
+              export_checks(configFns, `num = 1 AND str ${op} '${pattern}'`, "SQL", { sql: "num = 1" }, [error(pattern)]);
+            });
+          }
+        }
+      }
+
+      describe("can be supported by custom operator", () => {
+        const with_exact_like = (BasicConfig) => ({
+          ...BasicConfig,
+          operators: {
+            ...BasicConfig.operators,
+            exact_like: {
+              label: "Is like",
+              sqlOp: "LIKE",
+              valueSources: ["value"],
+              sqlFormatOp: (field) => `${field} LIKE 'abc'`,
+              sqlImport: (sqlObj) => {
+                if (sqlObj?.operator !== "LIKE" || /[%_]/.test(sqlObj.children?.[1]?.value)) {
+                  throw new Error("Not supported");
+                }
+                return { ...sqlObj, operator: "exact_like" };
+              },
+            },
+          },
+          types: {
+            ...BasicConfig.types,
+            text: {
+              ...BasicConfig.types.text,
+              widgets: {
+                ...BasicConfig.types.text.widgets,
+                text: {
+                  ...BasicConfig.types.text.widgets.text,
+                  operators: [...BasicConfig.types.text.widgets.text.operators, "exact_like"],
+                },
+              },
+            },
+          },
+        });
+        export_checks([configs.with_all_types, with_exact_like], "str LIKE 'abc'", "SQL", { sql: "str LIKE 'abc'" });
+      });
+    });
+
     describe("escaped trailing %", () => {
       for (const dialect of ["MySQL", "PostgreSQL"]) {
         const configFns = [configs.with_all_types, configs.with_sql_dialect(dialect)];
@@ -842,8 +892,6 @@ describe("query with ops", () => {
           [String.raw`str LIKE '%abc\%'`, String.raw`str LIKE '%abc\%'`],
           [String.raw`str NOT LIKE '%abc\%'`, String.raw`NOT (str LIKE '%abc\%')`],
           [String.raw`num = 1 AND str NOT LIKE '%abc\%'`, String.raw`(num = 1 AND NOT (str LIKE '%abc\%'))`],
-          [String.raw`str LIKE 'abc\%'`, "str = 'abc%'"],
-          [String.raw`str NOT LIKE 'abc\%'`, "str <> 'abc%'"],
         ];
         for (const [sql, expected] of cases) {
           describe(`${dialect}: ${sql}`, () => {

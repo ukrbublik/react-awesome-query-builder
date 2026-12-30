@@ -170,7 +170,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
 
   // tip: Even if opKeys.length === 1, still try to use `convertOpFunc` to let `sqlImport` be applied first (eg. `not_like` op)
   const convFuncOp = convertOpFunc(logic, conv, config, meta, parentLogic)!;
-  if (convFuncOp) {
+  if (convFuncOp?.error) {
+    meta.errors.push(convFuncOp.error);
+    return undefined;
+  } else if (convFuncOp) {
     opKey = convFuncOp.operator!;
     convChildren = convFuncOp.children;
     operatorOptions = convFuncOp.operatorOptions;
@@ -372,6 +375,10 @@ const useImportFunc = (
         children: (parsed as OutLogic).children?.map(ch => convertArg(ch, conv, config, meta, logic)),
         operatorOptions: parsed.operatorOptions,
       } as OperatorObj;
+    } else if (meta.outType === "op" && parsed?.error) {
+      return {
+        error: parsed.error as string,
+      } as OperatorObj;
     } else if (parsed?.args) {
       const funcConfig = Utils.ConfigUtils.getFuncConfig(config, funcKey);
       const args: FuncArgsObj = {};
@@ -406,15 +413,19 @@ const useImportFunc = (
 
 
 const convertOpFunc = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): OperatorObj | undefined => {
+  let unsupported: OperatorObj | undefined;
   for (const opKey in conv.opFuncs) {
     for (const f of conv.opFuncs[opKey]) {
-      const parsed = useImportFunc(f, logic, conv, config, {...meta, opKey: opKey, outType: "op"});
-      if (parsed) {
-        return parsed as OperatorObj;
+      const parsed = useImportFunc(f, logic, conv, config, {...meta, opKey: opKey, outType: "op"}) as OperatorObj | undefined;
+      if (parsed?.error) {
+        // other operator can support it
+        unsupported ??= parsed;
+      } else if (parsed) {
+        return parsed;
       }
     }
   }
-  return undefined;
+  return unsupported;
 };
 
 const convertValueFunc = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {

@@ -189,29 +189,24 @@ const operators = {
         const [_left, right] = sqlObj.children || [];
         if (right?.valueType?.endsWith("_quote_string")) {
           const pattern = right.value;
-          const anyStart = pattern.startsWith("%");
-          // tip: trailing % can be escaped
-          const anyEnd = /^(?:[^\\]|\\[^])*%$/.test(pattern);
-          if (anyStart && anyEnd) {
-            right.value = this.utils.SqlString.unescapeLike(pattern.substring(1, pattern.length - 1), sqlDialect);
-            sqlObj.operator = not ? "not_like" : "like";
-            return sqlObj;
-          } else if (anyStart) {
-            right.value = this.utils.SqlString.unescapeLike(pattern.substring(1), sqlDialect);
-            sqlObj.operator = "ends_with";
-            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
-            return sqlObj;
-          } else if (anyEnd) {
-            right.value = this.utils.SqlString.unescapeLike(pattern.substring(0, pattern.length - 1), sqlDialect);
-            sqlObj.operator = "starts_with";
-            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
-            return sqlObj;
-          } else if (/^(?:[^\\%_]|\\[^])*$/.test(pattern)) {
-            // no wildcards
-            right.value = this.utils.SqlString.unescapeLike(pattern, sqlDialect);
-            sqlObj.operator = not ? "not_equal" : "equal";
-            return sqlObj;
+          // tip: % and _ can be escaped with backslash
+          const match = pattern.match(/^(%?)((?:[^\\%_]|\\[^])*)(%?)$/);
+          const anyStart = !!match?.[1];
+          const anyEnd = !!match?.[3] || pattern === "%";
+          if (!anyStart && !anyEnd) {
+            // tip: can't be imported as `equal`, because `=` can ignore trailing spaces, but `LIKE` doesn't
+            return {
+              error: `Can't import LIKE pattern '${pattern}'. Supported patterns: '%text%', 'text%', '%text'`
+            };
           }
+          right.value = this.utils.SqlString.unescapeLike(match[2], sqlDialect);
+          if (anyStart && anyEnd) {
+            sqlObj.operator = not ? "not_like" : "like";
+          } else {
+            sqlObj.operator = anyStart ? "ends_with" : "starts_with";
+            sqlObj.not = not ? !sqlObj.not : sqlObj.not;
+          }
+          return sqlObj;
         }
       }
     },
