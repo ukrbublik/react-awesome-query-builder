@@ -2,7 +2,7 @@
   "compilerOptions": {
     "target": "es6",
     "module": "esnext",
-    "jsx": "preserve",
+    "jsx": "react-jsx",
     "lib": [
       "es2020",
       "dom",
@@ -16,7 +16,7 @@
     "strictNullChecks": false,
     "noImplicitReturns": true,
     "esModuleInterop": true,
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     // tsc fails with false
     "skipLibCheck": true,
     "allowSyntheticDefaultImports": true,
@@ -43,7 +43,7 @@
       ],
       "react-dom": [
         "./node_modules/@types/react-dom"
-      ],
+      ]
     },
     "incremental": true
   },

@@ -35,14 +35,14 @@
   },
   "dependencies": {
     "@react-awesome-query-builder/ui": "workspace:^",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.1",
     "react": "^16.14.0",
     "react-dom": "^16.14.0"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.4",
     "sass": "^1.77.2",
-    "vite": "^5.4.19"
+    "vite": "^5.4.21"
   },
   "readme": "README.md"
 }
