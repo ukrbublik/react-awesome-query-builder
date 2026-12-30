@@ -88,7 +88,7 @@ export const mapListValues = (listValues, mapFn) => {
 
 export const searchListValue = (search, listValues) => 
   mapListValues(listValues, (lv) => (
-    `${lv.value}`.indexOf(search) != -1 || lv.title.indexOf(search) != -1
+    `${lv.value}`.indexOf(search) != -1 || `${lv.title}`.indexOf(search) != -1
       ? lv : null
   ))
     .filter(v => v !== null)
