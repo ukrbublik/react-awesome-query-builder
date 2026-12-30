@@ -1065,7 +1065,7 @@ describe("query with ops", () => {
       describe("backslashes in names of columns and tables are not changed", () => {
         const names = ["a\\q", "a\\n", "a\\u0041", "a\\\\b", "a\\", "a\\'b", "a'b"];
         const quotesForDatabases = {
-          "`": ["MySQL", "MariaDB", "Hive", "Snowflake", "BigQuery", "Sqlite", "TransactSQL", "DB2", "Athena", "Trino", "FlinkSQL", "Postgresql", undefined],
+          "`": ["MySQL", "MariaDB", "Hive", "Snowflake", "Sqlite", "TransactSQL", "DB2", "Athena", "Trino", "FlinkSQL", "Postgresql", undefined],
           "\"": ["Postgresql", "Redshift", undefined],
           "[": ["TransactSQL"],
         };
@@ -1073,7 +1073,7 @@ describe("query with ops", () => {
           const wrap = (name) => quote + name + (quote === "[" ? "]" : quote);
           for (const database of quotesForDatabases[quote]) {
             it(`${database}: ${wrap("name")}`, () => {
-              for (const dialect of [undefined, "MySQL", "PostgreSQL", "BigQuery"]) {
+              for (const dialect of [undefined, "MySQL", "PostgreSQL"]) {
                 for (const name of names) {
                   if (quote === "\"" && name.endsWith("\\") && dialect !== "PostgreSQL") {
                     // \" is an escaped quote
@@ -1098,6 +1098,58 @@ describe("query with ops", () => {
             });
           }
         }
+      });
+      describe("escape sequences in quoted names for BigQuery", () => {
+        // https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#quoted_identifiers
+        const names = {
+          "a\\u0041": "aA",
+          "a\\U00000041": "aA",
+          "a\\x41\\101": "aAA",
+          "a\\\\u0041": "a\\u0041",
+          "a\\\\b": "a\\b",
+          "a\\\\": "a\\",
+          "a\\nb": "a\nb",
+          "a\\'b\\\"c": "a'b\"c",
+          "a\\\\\\'b": "a\\'b",
+          "a\\`b": "a`b",
+          "a\\\\\\`b": "a\\`b",
+          "\\`a\\`": "`a`",
+          "a\\x60b": "a`b",
+          "a'b": "a'b",
+        };
+        const load = (sql, field, options, dialect) => {
+          const [name, subfield] = field;
+          const config = configs.with_sql_dialect(dialect)({
+            ...BasicConfig,
+            fields: {
+              str: { type: "text" },
+              [name]: subfield ? { type: "!struct", subfields: { [subfield]: { type: "text" } } } : { type: "text" },
+            },
+          });
+          const { tree, errors } = SqlUtils.loadFromSql(sql, config, options);
+          expect(errors, sql).to.eql([]);
+          const { fixedTree, fixedErrors } = Utils.sanitizeTree(tree, config);
+          expect(fixedErrors, sql).to.eql([]);
+          return Utils.getTree(fixedTree).children1.map(rule => [rule.properties.field, ...rule.properties.value]);
+        };
+        for (const [options, dialect] of [
+          [{ database: "BigQuery" }, undefined], [{ database: "BigQuery" }, "BigQuery"], [undefined, "BigQuery"]
+        ]) {
+          it(`database: ${options?.database}, sqlDialect: ${dialect}`, () => {
+            for (const quoted in names) {
+              const name = names[quoted];
+              expect(load(`\`${quoted}\` = 'abc'`, [name], options, dialect)).to.eql([[name, "abc"]]);
+              expect(load(`\`${quoted}\`.\`${quoted}\` = 'abc'`, [name, name], options, dialect)).to.eql([[`${name}.${name}`, "abc"]]);
+              // names don't affect strings
+              expect(load(`str = '\`\\x41\\\`' AND \`${quoted}\` = '\`\\\`' -- \`\\\``, [name], options, dialect)).to.eql([["str", "`A`"], [name, "``"]]);
+            }
+          });
+        }
+        it("sqlDialect has priority over database", () => {
+          for (const dialect of ["MySQL", "PostgreSQL"]) {
+            expect(load("`a\\u0041` = 'abc'", ["a\\u0041"], { database: "BigQuery" }, dialect)).to.eql([["a\\u0041", "abc"]]);
+          }
+        });
       });
       it("escape sequences are decoded once and by rules of the database", () => {
         const u = "\\u005c"; // code of \

@@ -333,11 +333,12 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
   };
 };
 
-// Names of columns, tables and functions. Unlike in string literals, \ is a regular char there
-const getIdentifier = (expr: string | { value: unknown }): string => {
-  const name = String(typeof expr === "string" ? expr : expr.value);
+// Names of columns, tables and functions. Unlike in string literals, \ is a regular char there, except for BigQuery
+const getIdentifier = (expr: string | { value: unknown }, { sqlDialect }: Meta): string => {
   // see `hideEscapeSequences`
-  return name.replace(/\\\\/g, "\\");
+  const name = String(typeof expr === "string" ? expr : expr.value).replace(/\\\\/g, "\\");
+  // https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#quoted_identifiers
+  return sqlDialect === "BigQuery" ? Utils.ExportUtils.SqlString.unescapeStr(name, sqlDialect) : name;
 };
 
 const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | undefined => {
@@ -345,8 +346,8 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
     return undefined;
   }
   const parentheses = (expr as BaseExpr).parentheses;
-  const field = getIdentifier(typeof expr.column === "string" ? expr.column : expr.column.expr);
-  const table = expr.table ? getIdentifier(expr.table) : undefined;
+  const field = getIdentifier(typeof expr.column === "string" ? expr.column : expr.column.expr, meta);
+  const table = expr.table ? getIdentifier(expr.table, meta) : undefined;
 
   if (field === "") {
     // fix for empty string
@@ -389,7 +390,7 @@ const processFunc = (expr: SqlFunction, meta: Meta, not = false): OutLogic | und
   // tip: for BigQuery parser puts name of function to `schema`
   const nameExpr = expr.name.name[0] ?? expr.name.schema;
   const nameType = nameExpr?.type as string;
-  const firstName = nameExpr && getIdentifier(nameExpr);
+  const firstName = nameExpr && getIdentifier(nameExpr, meta);
   const getArgs = (): OutLogic[] | undefined => {
     if (expr.args) {
       if (expr.args.type === "expr_list") {

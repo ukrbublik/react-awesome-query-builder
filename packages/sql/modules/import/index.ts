@@ -44,10 +44,14 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
 const BIGQUERY_TOKENS = /--[^\n]*|#[^\n]*|\/\*[^]*?\*\/|`(?:\\[^]|[^\\`])*`|(\br)?('''|"""|'|")((?:\\[^]|(?!\2)[^\\])*)\2/gi;
 
 // Parser doesn't support triple-quoted strings, and doesn't tell which quotes are used for raw strings (like r"\d").
-// So replace them with regular strings with same value
-const replaceBigQueryStrings = (sqlStr: string, sqlDialect: SqlDialect | undefined): string => {
+// So replace them with regular strings with same value.
+// Also parser doesn't support escaped ` in quoted names, so use its code instead
+const replaceBigQueryTokens = (sqlStr: string, sqlDialect: SqlDialect | undefined): string => {
   const { SqlString } = Utils.ExportUtils;
   return sqlStr.replace(BIGQUERY_TOKENS, (found: string, raw?: string, quote?: string, content?: string) => {
+    if (found.startsWith("`") && sqlDialect === "BigQuery") {
+      return found.replace(/\\([^])/g, (seq, char) => char === "`" ? "\\x60" : seq);
+    }
     const isTripleQuoted = quote?.length === 3;
     if (!raw && !isTripleQuoted) {
       return found;
@@ -101,7 +105,7 @@ export const loadFromSql = (
 
   const { sqlDialect } = config.settings;
   if (options.database?.toLowerCase() === "bigquery" || sqlDialect === "BigQuery") {
-    sqlStr = replaceBigQueryStrings(sqlStr, sqlDialect ?? "BigQuery");
+    sqlStr = replaceBigQueryTokens(sqlStr, sqlDialect ?? "BigQuery");
   }
   sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
 
