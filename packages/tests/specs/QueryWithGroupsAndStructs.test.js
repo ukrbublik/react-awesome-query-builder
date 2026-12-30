@@ -2,6 +2,8 @@ import * as configs from "../support/configs";
 import * as inits from "../support/inits";
 import { with_qb_skins, export_checks } from "../support/utils";
 import { expect } from "chai";
+import { Utils, BasicConfig } from "@react-awesome-query-builder/ui";
+import { SqlUtils } from "@react-awesome-query-builder/sql";
 
 describe("query with !struct and !group", () => {
 
@@ -1223,3 +1225,53 @@ describe("query with empty and single rule groups", () => {
 });
 
 //////////////////////////////////////////////////////////////////////////////////////////
+
+describe("import from SQL for !group", () => {
+  const getConfig = (mode) => {
+    const num = { type: "number" };
+    return {
+      ...BasicConfig,
+      fields: {
+        num,
+        results: { type: "!group", mode, subfields: {
+          a: num,
+          b: num,
+          sub: { type: "!group", mode, subfields: { c: num, d: num } },
+        } },
+      },
+    };
+  };
+  const importSql = (sql, config) => {
+    const { tree, errors } = SqlUtils.loadFromSql(sql, config);
+    expect(errors, sql).to.eql([]);
+    const { fixedTree, fixedErrors } = Utils.sanitizeTree(tree, config);
+    expect(fixedErrors, sql).to.eql([]);
+    return fixedTree;
+  };
+
+  it("group with mode struct is exported to SpEL and JsonLogic as a part of the expression", () => {
+    const config = getConfig("struct");
+    for (const [sql, spel, logic] of [
+      [
+        "(num = 1 AND (results.a = 1 OR results.b = 2))",
+        "(num == 1 && (results.a == 1 || results.b == 2))",
+        { and: [ { "==": [{ var: "num" }, 1] }, { or: [ { "==": [{ var: "results.a" }, 1] }, { "==": [{ var: "results.b" }, 2] } ] } ] },
+      ], [
+        "(num = 1 AND NOT (results.a = 1 OR results.b = 2))",
+        "(num == 1 && !(results.a == 1 || results.b == 2))",
+        { and: [ { "==": [{ var: "num" }, 1] }, { "!": { or: [ { "==": [{ var: "results.a" }, 1] }, { "==": [{ var: "results.b" }, 2] } ] } } ] },
+      ], [
+        "(results.a = 1 AND results.b = 2)",
+        "(results.a == 1 && results.b == 2)",
+        undefined
+      ]
+    ]) {
+      const tree = importSql(sql, config);
+      expect(Utils.sqlFormat(tree, config)).to.equal(sql);
+      expect(Utils.spelFormat(tree, config)).to.equal(spel);
+      if (logic) {
+        expect(Utils.jsonLogicFormat(tree, config).logic).to.eql(logic);
+      }
+    }
+  });
+});

@@ -901,6 +901,80 @@ describe("query with ops", () => {
       });
     }
 
+    const expectError = (sql, options, message) => {
+      const { tree, errors } = load(sql, options);
+      expect(tree, sql).to.equal(undefined);
+      expect(errors.join(), sql).to.contain(message);
+    };
+
+    describe("clauses that change the result", () => {
+      const select = "SELECT num FROM t WHERE num = 1";
+      for (const database of ["Postgresql", "MySQL", "MariaDB", "Sqlite", "TransactSQL", "BigQuery", "Snowflake", "Hive", "Redshift", "Trino"]) {
+        it(`${database}: UNION`, () => {
+          for (const union of database === "BigQuery" ? ["UNION ALL", "UNION DISTINCT"] : ["UNION", "UNION ALL"]) {
+            expectError(`${select} ${union} SELECT num FROM t WHERE num = 2`, { database }, "UNION");
+          }
+        });
+        it(`${database}: HAVING`, () => {
+          expectError(`${select} GROUP BY num HAVING COUNT(num) > 1`, { database }, "HAVING");
+          expectError("SELECT num FROM t GROUP BY num HAVING num > 1", { database }, "HAVING");
+        });
+        it(`${database}: query without these clauses is imported`, () => {
+          expect(getRule(`${select} GROUP BY num ORDER BY num`, { database })).to.eql(["num", "equal", 1]);
+        });
+      }
+      for (const database of ["Postgresql", "MySQL", "MariaDB", "Redshift"]) {
+        it(`${database}: INTERSECT and EXCEPT`, () => {
+          for (const op of ["INTERSECT", "EXCEPT"]) {
+            expectError(`${select} ${op} SELECT num FROM t WHERE num = 2`, { database }, op);
+          }
+        });
+      }
+    });
+
+    describe("COLLATE", () => {
+      for (const database of ["MySQL", "MariaDB", "Sqlite", "TransactSQL", "BigQuery", "Snowflake", "Hive", "Trino", "Postgresql", "Redshift"]) {
+        it(`${database}: for column`, () => {
+          const collation = ["Postgresql", "Redshift"].includes(database) ? "\"C\"" : "utf8_bin";
+          for (const sql of [`str COLLATE ${collation} = 'a'`, `str = str COLLATE ${collation}`, `num = 1 OR NOT (str COLLATE ${collation} = 'a')`]) {
+            const { tree, errors } = load(sql, { database });
+            expect(errors.join(), sql).to.contain("COLLATE");
+            const rules = tree ? Utils.getTree(tree).children1 : [];
+            expect(rules.map(r => r.properties.field), sql).to.eql(sql.startsWith("num") ? ["num"] : []);
+          }
+        });
+      }
+      for (const database of ["MySQL", "MariaDB", "Sqlite"]) {
+        it(`${database}: for value`, () => {
+          for (const sql of [
+            "str = 'a' COLLATE utf8_bin",
+            "str LIKE '%a%' COLLATE utf8_bin",
+            "str NOT IN ('a' COLLATE utf8_bin, 'b')",
+            "str BETWEEN 'a' COLLATE utf8_bin AND 'b'",
+            "IF(str = 'a' COLLATE utf8_bin, 'x', 'y')",
+          ]) {
+            expectError(sql, { database }, "COLLATE");
+          }
+        });
+      }
+      it("MySQL: for function and expression in brackets", () => {
+        expectError("LOWER(str) COLLATE utf8_bin = 'a'", { database: "MySQL" }, "COLLATE");
+        expectError("(str = 'a') COLLATE utf8_bin", { database: "MySQL" }, "COLLATE");
+      });
+      it("MariaDB: at the end of WHERE", () => {
+        expectError("(str = 'a') COLLATE utf8_bin", { database: "MariaDB" }, "COLLATE");
+        expectError("str = LOWER('a') COLLATE utf8_bin", { database: "MariaDB" }, "COLLATE");
+      });
+      it("is allowed in ORDER BY", () => {
+        for (const database of ["MySQL", "MariaDB", "Sqlite"]) {
+          expect(getRule("SELECT * FROM t WHERE str = 'a' ORDER BY str COLLATE utf8_bin", { database })).to.eql(["str", "equal", "a"]);
+        }
+      });
+      it("is allowed in strings", () => {
+        expect(getRule("str = 'a COLLATE utf8_bin'", { database: "MySQL" })).to.eql(["str", "equal", "a COLLATE utf8_bin"]);
+      });
+    });
+
     describe("check for empty value if operators are restricted", () => {
       const loadWithOps = (sql, field, operators, settings = {}) => {
         const config = configs.with_all_types(BasicConfig);
