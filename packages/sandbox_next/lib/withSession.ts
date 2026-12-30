@@ -1,10 +1,11 @@
-import { withIronSessionApiRoute, withIronSessionSsr } from "iron-session/next";
 import {
   GetServerSidePropsContext,
   GetServerSidePropsResult,
   NextApiHandler,
+  NextApiRequest,
+  NextApiResponse,
 } from "next";
-import { IronSession, IronSessionOptions } from "iron-session";
+import { getIronSession, type IronSession, type SessionOptions } from "iron-session";
 import {
   JsonTree, ZipConfig
 } from "@react-awesome-query-builder/core";
@@ -20,13 +21,15 @@ export type SessionData = {
   jsonTree?: JsonTree;
   zipConfig?: ZipConfig;
 };
-export type Session = IronSession & {
+type SessionIdentity = {
   id: string;
 };
+type Session = IronSession<SessionIdentity>;
+type SessionRequest = IncomingMessage & { session: Session };
 
 // Wrappers
 
-export const sessionOptions: IronSessionOptions = {
+export const sessionOptions: SessionOptions = {
   cookieName: "raqb_sandbox",
   password: "complex_password_at_least_32_characters_long",
   // secure: true should be used in production (HTTPS) but can't be used in development (HTTP)
@@ -36,17 +39,24 @@ export const sessionOptions: IronSessionOptions = {
 };
 
 export function withSessionRoute(handler: NextApiHandler) {
-  return withIronSessionApiRoute(handler, sessionOptions);
+  return async (req: NextApiRequest, res: NextApiResponse) => {
+    req.session = await getIronSession<SessionIdentity>(req, res, sessionOptions);
+    return handler(req, res);
+  };
 }
 
 export function withSessionSsr<
   P extends { [key: string]: unknown } = { [key: string]: unknown },
 >(
   handler: (
-    context: GetServerSidePropsContext,
+    context: GetServerSidePropsContext & { req: SessionRequest },
   ) => GetServerSidePropsResult<P> | Promise<GetServerSidePropsResult<P>>,
 ) {
-  return withIronSessionSsr(handler, sessionOptions);
+  return async (context: GetServerSidePropsContext) => {
+    const { req, res } = context;
+    const session = await getIronSession<SessionIdentity>(req, res, sessionOptions);
+    return handler({ ...context, req: Object.assign(req, { session }) });
+  };
 }
 
 declare module "next" {
@@ -63,8 +73,8 @@ const redis = process.env.UPSTASH_REDIS_REST_URL ? new Redis({
   token: process.env.UPSTASH_REDIS_REST_TOKEN,
 }) : null;
 
-export const saveSessionData = async (req: IncomingMessage, newData: SessionData) => {
-  const session = (req.session as Session);
+export const saveSessionData = async (req: SessionRequest, newData: SessionData) => {
+  const { session } = req;
   if (!session.id) {
     session.id = nanoid();
     await session.save();
@@ -92,8 +102,9 @@ export const saveSessionData = async (req: IncomingMessage, newData: SessionData
   }
 };
 
-export const getSessionData = async (req: IncomingMessage): Promise<SessionData> => {
-  const sid = (req.session as Session).id;
+export const getSessionData = async (req: SessionRequest): Promise<SessionData> => {
+  const sid = req.session.id;
+  if (!sid) return {};
   if (redis) {
     return await redis.json.get(`sessions.${sid}`) as SessionData;
   } else {

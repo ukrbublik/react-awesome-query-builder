@@ -44,7 +44,7 @@
     "@react-awesome-query-builder/mui": "workspace:^",
     "@react-awesome-query-builder/sql": "workspace:^",
     "@upstash/redis": "^1.31.1",
-    "iron-session": "^6.3.1",
+    "iron-session": "^9.1.1",
     "jsonfile": "^6.1.0",
     "lodash": "^4.18.1",
     "nanoid": "^5.0.9",
