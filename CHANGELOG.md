@@ -17,6 +17,7 @@
     - Fixed a crash on import of any function with `database: "BigQuery"`
     - Added `escapeStr()`, `canEscapeStr()` and `unescapeStr()` to `Utils.ExportUtils.SqlString`. `unescapeLike()` now expects a string processed with `unescapeStr()`
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
+  - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`
   - Fixed import of `NOT` from SpEL and JsonLogic if the reversed operator is not allowed for the field (or missing in config). Eg. `!(num == 2)` was converted to `num != 2` and then removed by validation
   - Fixed lost `NOT` before a range inside `AND`/`OR` on import from SpEL, eg. `a == 1 && !(num >= 1 && num <= 5)`
   - Fixed import from SpEL if only the reversed operator is allowed for the field. Eg. `!(num >= 1 && num <= 5)` was removed by validation if `not_between` is allowed, but `between` is not

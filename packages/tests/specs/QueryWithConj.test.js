@@ -203,6 +203,65 @@ describe("query with conjunction", () => {
     });
   });
 
+  describe("should keep brackets around groups which start and end with brackets", () => {
+    const configFns = [configs.with_number_and_string];
+    const and = "((num = 1 OR num = 2) AND (num = 2 OR num = 3))";
+    for (const [sql, spel, query] of [
+      [
+        `NOT ${and}`,
+        "!((num == 1 || num == 2) && (num == 2 || num == 3))",
+        "NOT ((num == 1 || num == 2) && (num == 2 || num == 3))",
+      ],
+      [
+        "NOT ((num = 1 AND num = 2) OR (num = 2 AND num = 3))",
+        "!((num == 1 && num == 2) || (num == 2 && num == 3))",
+        "NOT ((num == 1 && num == 2) || (num == 2 && num == 3))",
+      ],
+      [
+        "(num = 5 AND ((num = 1 AND num = 2) OR (num = 2 AND num = 3)))",
+        "(num == 5 && ((num == 1 && num == 2) || (num == 2 && num == 3)))",
+        "(num == 5 && ((num == 1 && num == 2) || (num == 2 && num == 3)))",
+      ],
+      [
+        "(num = 5 OR NOT ((num = 1 OR num = 2) AND num = 4 AND (num = 2 OR num = 3)))",
+        "(num == 5 || !((num == 1 || num == 2) && num == 4 && (num == 2 || num == 3)))",
+        "(num == 5 || NOT ((num == 1 || num == 2) && num == 4 && (num == 2 || num == 3)))",
+      ],
+      // no redundant brackets
+      ["NOT (num = 1 OR num = 2)", "!(num == 1 || num == 2)", "NOT (num == 1 || num == 2)"],
+      ["NOT (num = 1)", "!(num == 1)", "NOT (num == 1)"],
+    ]) {
+      describe(sql, () => {
+        export_checks(configFns, sql, "SQL", { sql, spel, query });
+      });
+      describe(spel, () => {
+        export_checks(configFns, spel, "SpEL", { sql, spel, query });
+      });
+    }
+  });
+
+  describe("wrapWithBrackets", () => {
+    const { wrapWithBrackets } = Utils.ExportUtils;
+    for (const [str, expected] of [
+      ["a", "(a)"],
+      ["(a)", "(a)"],
+      ["((a) AND (b))", "((a) AND (b))"],
+      ["(a) AND (b)", "((a) AND (b))"],
+      ["(a = ')(')", "(a = ')(')"],
+      ["(a = \")(\")", "(a = \")(\")"],
+      ["(a = '(') AND (b = ')')", "((a = '(') AND (b = ')'))"],
+      ["(a = 'O''(') AND (b = ')')", "((a = 'O''(') AND (b = ')'))"],
+      // \ can be an escape char or a regular char
+      [String.raw`(a = '\'(') AND (b = ')')`, String.raw`((a = '\'(') AND (b = ')'))`],
+      [String.raw`(a = '\') AND (b = '(' OR c = ')')`, String.raw`((a = '\') AND (b = '(' OR c = ')'))`],
+      [undefined, undefined],
+    ]) {
+      it(`${str}`, () => {
+        expect(wrapWithBrackets(str)).to.equal(expected);
+      });
+    }
+  });
+
   describe("should keep NOT before a range in SpEL", () => {
     for (const [spel, expected] of [
       ["!(num >= 1 && num <= 5)"],
