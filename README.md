@@ -125,9 +125,10 @@ Example of installation if you use [MUI](https://mui.com/):
 npm i @react-awesome-query-builder/mui --save
 ```
 
-Note: We use [pnpm](https://pnpm.io/). If you want to clone this project and run scripts, please [install pnpm](https://pnpm.io/installation):
+Use Node.js 24 and [pnpm 9](https://pnpm.io/installation) to work on this repository.
+
 ```
-npm install -g pnpm
+npm install -g pnpm@9
 ```
 
 

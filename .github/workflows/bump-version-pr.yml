@@ -23,7 +23,7 @@ jobs:
           version: 9
       - uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version-file: '.nvmrc'
           #cache: 'pnpm'
       - run: pnpm i --frozen-lockfile
       - name: Lerna - bump version
