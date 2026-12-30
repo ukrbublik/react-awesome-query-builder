@@ -9,7 +9,9 @@
     - `IFNULL(field, value)` causes an import error. Before, `value` was ignored. `IFNULL(field, '') = ''` is imported as "Is empty", same as `COALESCE(field, '') = ''`
     - `COALESCE(field, '') = ''` causes an import error if operator "Is empty" is not allowed for the text field. Before, it was replaced by validation with "Is null", which doesn't match an empty string
     - If the condition in `WHERE` can't be imported, an expression from `SELECT` is no longer imported instead
+    - `UNION`, `INTERSECT`, `EXCEPT`, `HAVING` and `COLLATE` cause an import error. Before, they were ignored
     - Fixed a crash on import of any function with `database: "BigQuery"`
+  - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`
   - Fixed lost brackets around `!group` with `mode: "struct"` on export to SpEL. Eg. `num == 1 && (results.a == 1 || results.b == 1)` was exported without the inner brackets

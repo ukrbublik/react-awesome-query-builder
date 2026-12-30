@@ -164,6 +164,10 @@ const groupToMaybeRuleGroup = (grp: JsonGroup, config: Config): JsonRuleGroup | 
       rgr.type = "rule_group";
       rgr.properties!.field = commonGroupField;
       (rgr.properties as any).fieldSrc = "field";
+      if ((Utils.ConfigUtils.getFieldConfig(config, commonGroupField) as { mode?: string } | null)?.mode === "struct") {
+        // tip: without mode the group is exported as a filter of an array
+        rgr.properties!.mode = "struct";
+      }
       return rgr;
     }
   }

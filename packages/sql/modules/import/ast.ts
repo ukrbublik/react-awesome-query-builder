@@ -16,6 +16,16 @@ export const processAst = (sqlAst: AST, meta: Meta): OutSelect => {
     meta.errors.push(`Expected SELECT, but got ${sqlAst.type}`);
   }
   const select = sqlAst as Select;
+  // tip: These clauses change the result, so WHERE alone would have a different meaning
+  const unsupportedClauses = [
+    select.set_op?.toUpperCase(), // UNION, INTERSECT, EXCEPT
+    select.having ? "HAVING" : undefined,
+    select.collate ? "COLLATE" : undefined, // for MariaDB it's here if used at the end of WHERE
+  ].filter(c => !!c);
+  if (unsupportedClauses.length) {
+    meta.errors.push(...unsupportedClauses.map(c => `${c} is not supported`));
+    return {};
+  }
   if (select.where) {
     // tip: Expressions in SELECT are not conditions, so should not be used instead of WHERE, even if it can't be processed
     return {
@@ -33,6 +43,11 @@ export const processAst = (sqlAst: AST, meta: Meta): OutSelect => {
 
 const processLogic = (logic: Logic | null | undefined, meta: Meta, not = false): OutLogic | undefined => {
   if (!logic) {
+    return undefined;
+  }
+  const { collate, suffix } = logic as BaseExpr;
+  if (collate || suffix?.collate) {
+    meta.errors.push("COLLATE is not supported");
     return undefined;
   }
   const errorsCnt = meta.errors.length;
