@@ -584,6 +584,7 @@ interface ConfigUtils {
   isDirtyJSX(jsx: any): boolean;
   cleanJSX(jsx: any): any;
   applyJsonLogic: JsonLogicUtils["applyJsonLogic"];
+  getValueSourcesForFieldOp(config: Config, field: AnyFieldValue, operator: string): ValueSource[];
   iterateFuncs(config: Config): Iterable<[funcPath: string, funcConfig: Func]>;
   iterateFields(config: Config): Iterable<[fieldPath: string, fieldConfig: Field, fieldKey: string]>;
 }

@@ -1,7 +1,8 @@
 import { isObject } from "./stuff";
 
+// tip: returns undefined for an empty value. 0 is not an empty value
 export const toListValue = (v, title) => {
-  if (v == null || v == "") {
+  if (v == null || v === "") {
     return undefined;
   } else if (isObject(v)) {
     return {
@@ -29,16 +30,19 @@ export const makeCustomListValue = (v) => {
 };
 
 // convert {<value>: <title>, ..} or [value, ..] to normal [{value, title}, ..]
+// empty values are skipped
 export const listValuesToArray = (listValuesObj) => {
   if (Array.isArray(listValuesObj))
-    return listValuesObj.map(v => toListValue(v));
+    return listValuesObj.map(v => toListValue(v)).filter(lv => lv !== undefined);
   if (!isObject(listValuesObj))
     return listValuesObj;
   
   let listValuesArr = [];
   for (let v in listValuesObj) {
     const title = listValuesObj[v];
-    listValuesArr.push(toListValue(v, title));
+    const lv = toListValue(v, title);
+    if (lv !== undefined)
+      listValuesArr.push(lv);
   }
   return listValuesArr;
 };
@@ -47,8 +51,7 @@ export const listValuesToArray = (listValuesObj) => {
 // todo: same as getListValue() (but args are switched)
 export const getItemInListValues = (listValues, value) => {
   if (Array.isArray(listValues)) {
-    const values = listValues.map(v => toListValue(v));
-    return values.find(v => (""+v.value === ""+value));
+    return listValuesToArray(listValues).find(v => (""+v.value === ""+value));
   } else {
     return listValues[value] !== undefined ? toListValue(value, listValues[value]) : undefined;
   }
@@ -68,19 +71,21 @@ export const getValueInListValues = (listValues, value) => {
   return it !== undefined ? it.value : value;
 };
 
+// empty values are skipped
 export const mapListValues = (listValues, mapFn) => {
   let ret = [];
+  const add = (listValue) => {
+    const lv = listValue !== undefined ? mapFn(listValue) : undefined;
+    if (lv != null)
+      ret.push(lv);
+  };
   if (Array.isArray(listValues)) {
     for (let v of listValues) {
-      const lv = mapFn(toListValue(v));
-      if (lv != null)
-        ret.push(lv);
+      add(toListValue(v));
     }
   } else {
     for (let value in listValues) {
-      const lv = mapFn(toListValue(value, listValues[value]));
-      if (lv != null)
-        ret.push(lv);
+      add(toListValue(value, listValues[value]));
     }
   }
   return ret;

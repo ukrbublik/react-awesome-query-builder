@@ -9,6 +9,9 @@ import {
   FuncValue,
   Field,
   JsonRuleGroup,
+  ValidationError,
+  JsonTree,
+  ImmutableTree,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -108,6 +111,11 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
     valueType: [convVal.valueType! as string],
     field: "!case_value",
   };
+  const error = validateCaseValue(valProperties, meta);
+  if (error) {
+    meta.errors.push(error);
+    return undefined;
+  }
   return valProperties;
 };
 
@@ -205,6 +213,91 @@ const resolveEmptyOperator = (
   }
   meta.errors.push(`Operator ${opKey} is not supported for field ${typeof field === "string" ? field : JSON.stringify(field)}`);
   return undefined;
+};
+
+// tip: if there is a function at LHS, use its name in the text
+const getValidationErrorText = ({ key, args }: ValidationError): string => {
+  const shortArgs = Object.fromEntries(Object.entries(args ?? {}).map(([k, arg]) => {
+    const funcKey = ["field", "leftField"].includes(k) ? arg?.get?.("func") as string : undefined;
+    return [k, funcKey ? `${funcKey}()` : arg];
+  }));
+  return Utils.Validation.translateValidation(key, args ? shortArgs : args);
+};
+
+// These errors don't explain the reason
+const GENERAL_VALIDATION_ERRORS = ["EMPTY_QUERY", "EMPTY_CASE", "INCOMPLETE_LHS", "INCOMPLETE_RHS", "INVALID_VALUE_SRC"];
+
+// Fields, functions and types that can't be used in the rule.
+// It should be always an import error, even if setting `showErrorMessage` is on
+const UNUSABLE_OPERAND_ERRORS = [
+  "NO_CONFIG_FOR_FIELD", "NO_CONFIG_FOR_FIELD_VALUE", "NO_CONFIG_FOR_FUNCTION",
+  "CANT_COMPARE_FIELD_WITH_ITSELF", "CANT_COMPARE_FIELD_WITH_FIELD",
+  "INCORRECT_FIELD_TYPE", "INCORRECT_FUNCTION_RETURN_TYPE", "UNSUPPORTED_FUNCTION_FOR_FIELD",
+  "INCORRECT_VALUE_TYPE", "INCORRECT_VALUE_JS_TYPE",
+];
+
+const isUnusableOperandError = ({ key, args }: ValidationError): boolean => (
+  UNUSABLE_OPERAND_ERRORS.includes(key) || !!(args?.argErrors as ValidationError[] | undefined)?.some(isUnusableOperandError)
+);
+
+// Returns undefined if validation keeps the item as is.
+// Otherwise (if the item is removed, or its operand is removed or replaced, eg. with a default value or max allowed value)
+//  returns errors that explain the reason (can be empty)
+const getValidationErrors = (tree: JsonTree, meta: Meta): string[] | undefined => {
+  const origTree = Utils.Import.loadTree(tree);
+  // tip: If setting `showErrorMessage` is on, validation doesn't change bad values, user can see errors and fix values
+  const { fixedTree, allErrors } = Utils.Validation.sanitizeTree(origTree, meta.validationConfig!, {
+    translateErrors: false, includeItemsPositions: false, includeStringifiedItems: false,
+  });
+  const errors = allErrors.flatMap(item => item.errors);
+  const getOperands = (t: ImmutableTree): any[] | undefined => {
+    const item = Utils.getTree(t).children1?.[0] as JsonRule | JsonCaseGroup | undefined;
+    const { field, value } = (item?.properties ?? {}) as Partial<RuleProperties>;
+    return item && [field, ...(value ?? [])].filter(v => (v ?? null) !== null);
+  };
+  const [origOperands, fixedOperands] = [origTree, fixedTree].map(getOperands);
+  // tip: Without errors value can be only normalized, eg. "1" -> 1 for select field
+  const isChanged = origOperands?.length !== fixedOperands?.length
+    || !!errors.length && JSON.stringify(origOperands) !== JSON.stringify(fixedOperands);
+  if (!isChanged && !errors.some(isUnusableOperandError)) {
+    return undefined;
+  }
+  return errors.filter(({ key }) => !GENERAL_VALIDATION_ERRORS.includes(key)).map(getValidationErrorText);
+};
+
+const isFieldOrFunc = (valueSrc?: ValueSource | null): boolean => valueSrc === "field" || valueSrc === "func";
+
+// Validation would silently remove or change a rule with a field or function that can't be used in it.
+// Returns text of an error
+const validateRuleOperands = (rule: JsonRule, meta: Meta): string | undefined => {
+  const config = meta.validationConfig!;
+  const { field, fieldSrc, operator, value, valueSrc } = rule.properties as RuleProperties;
+  // tip: unknown field at LHS is not checked here
+  const hasFieldConfig = !!field && !!Utils.ConfigUtils.getFieldConfig(config, field);
+  if (!hasFieldConfig || fieldSrc !== "func" && !valueSrc?.some(isFieldOrFunc)) {
+    return undefined;
+  }
+  const errors = getValidationErrors({ type: "group", children1: [rule] }, meta);
+  if (!errors || errors.length) {
+    return errors?.[0];
+  }
+  const valueSources = Utils.ConfigUtils.getValueSourcesForFieldOp(config, field, operator!);
+  const badInd = valueSrc?.findIndex(src => src && !valueSources.includes(src)) ?? -1;
+  const descr = badInd === -1 ? "these values" : valueSrc![badInd] === "field" ? `field ${value[badInd]} as a value` : "function as a value";
+  return `Operator "${operator}" doesn't support ${descr}`;
+};
+
+// Same for a value of a case
+const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
+  const [valueSrc] = properties.valueSrc ?? [];
+  if (!isFieldOrFunc(valueSrc)) {
+    return undefined;
+  }
+  const errors = getValidationErrors({ type: "switch_group", children1: [{ type: "case_group", properties }] }, meta);
+  if (!errors || errors.length) {
+    return errors?.[0];
+  }
+  return `${valueSrc === "field" ? `Field ${properties.value?.[0]}` : "Function"} can't be used as a value of CASE`;
 };
 
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
@@ -328,10 +421,16 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       }
     }
   });
-  return {
+  const rule: JsonRule = {
     type: "rule",
     properties,
   };
+  const error = validateRuleOperands(rule, meta);
+  if (error) {
+    meta.errors.push(error);
+    return undefined;
+  }
+  return rule;
 };
 
 const resolveField = (logic: OutLogic, config: Config): string => {
@@ -365,6 +464,25 @@ const resolveField = (logic: OutLogic, config: Config): string => {
     }
   }
   return fullName;
+};
+
+// tip: `toLowerCase()` would also change letters like É, but SQLite doesn't
+const toLowerCaseAscii = (str: string): string => str.replace(/[A-Z]+/g, s => s.toLowerCase());
+
+// Finds a field by name of a column. Names are case-insensitive (only for ASCII letters), like in SQLite
+export const findColumn = (name: string, config: Config): string | undefined => {
+  let found: string | undefined;
+  let foundPriority = 0;
+  for (const [fieldPath, _fieldConfig, fieldKey] of Utils.ConfigUtils.iterateFields(config)) {
+    if (toLowerCaseAscii(fieldKey) === toLowerCaseAscii(name)) {
+      const priority = 1 + (fieldPath === fieldKey ? 1 : 0) + (fieldKey === name ? 2 : 0);
+      if (priority > foundPriority) {
+        found = fieldPath;
+        foundPriority = priority;
+      }
+    }
+  }
+  return found;
 };
 
 const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): ValueObj | undefined => {

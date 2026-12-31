@@ -6,12 +6,14 @@ import {
 import {
   Parser as NodeSqlParser, Option as SqlParseOption, AST,
 } from "node-sql-parser";
-import type { Meta, OutSelect, StringDialect } from "./types";
+import type { DoubleQuotes, Meta, OutSelect, StringDialect } from "./types";
 import { processAst } from "./ast";
 import { buildConv } from "./conv";
-import { convertToTree } from "./convert";
+import { convertToTree, findColumn } from "./convert";
 
 const logger = Utils.OtherUtils.logger;
+
+const DEFAULT_DATABASE = "Postgresql";
 
 // Values of option `database` where \ is a regular char in string literals, like in PostgreSQL
 const DATABASES_WITH_STANDARD_STRINGS = ["postgresql", "transactsql", "sqlite", "db2", "athena", "trino", "flinksql"];
@@ -38,6 +40,22 @@ const getStringSyntax = (config: Config, options?: SqlParseOption): Pick<Meta, "
     noLikeEscape: DATABASES_WITHOUT_LIKE_ESCAPE.includes(database),
     hasLikeBrackets: database === "transactsql",
   };
+};
+
+// Values of option `database` where names are in double quotes
+const DATABASES_WITH_DOUBLE_QUOTED_NAMES = ["postgresql", "redshift", "transactsql", "snowflake", "db2", "athena", "trino"];
+
+const getDoubleQuotes = (config: Config, options?: SqlParseOption): DoubleQuotes => {
+  const { sqlDialect } = config.settings;
+  const database = (options?.database ?? DEFAULT_DATABASE).toLowerCase();
+  if (sqlDialect === "MySQL" || sqlDialect === "BigQuery") {
+    return "string";
+  }
+  if (database === "sqlite") {
+    // https://www.sqlite.org/quirks.html#double_quoted_string_literals_are_accepted
+    return "nameOrString";
+  }
+  return sqlDialect === "PostgreSQL" || DATABASES_WITH_DOUBLE_QUOTED_NAMES.includes(database) ? "name" : "string";
 };
 
 // Comments, quoted names, strings
@@ -83,12 +101,16 @@ const hideEscapeSequences = (sqlStr: string, sqlDialect: Meta["sqlDialect"]): st
 export const loadFromSql = (
   sqlStr: string, config: Config, options?: SqlParseOption
 ): {tree: ImmutableTree | undefined, errors: string[], warnings: string[]} => {
+  const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const meta: Meta = {
     errors: [], // mutable
     warnings: [], // mutable
     ...getStringSyntax(config, options),
+    doubleQuotes: getDoubleQuotes(config, options),
+    // tip: compiled, if `useConfigCompress` is used
+    validationConfig: Utils.ConfigUtils.extendConfig(config, undefined, true),
+    findColumn: (name) => findColumn(name, extendedConfig),
   };
-  const extendedConfig = Utils.ConfigUtils.extendConfig(config, undefined, false);
   const conv = buildConv(extendedConfig, meta);
   let jsTree: JsonTree | undefined;
   let sqlAst: AST | undefined;
@@ -97,7 +119,7 @@ export const loadFromSql = (
   // Normalize
   if (!options?.database) {
     // todo
-    options = { ...options, database: "Postgresql" };
+    options = { ...options, database: DEFAULT_DATABASE };
   }
   if (!sqlStr.startsWith("SELECT ")) {
     sqlStr = "SELECT * FROM t WHERE " + sqlStr;

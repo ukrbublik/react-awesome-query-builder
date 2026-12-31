@@ -1448,6 +1448,305 @@ describe("query with ops", () => {
     });
   });
 
+  describe("import of names in double quotes from SQL", () => {
+    const text = { type: "text" };
+    const config = {
+      ...BasicConfig,
+      fields: {
+        str: text,
+        b: text,
+        "c\"d": text,
+        "e\\n": text,
+        num: { type: "number" },
+        num2: { type: "number" },
+        t: { type: "!struct", subfields: { b: text, onlyInTable: text } },
+      },
+      funcs: BasicFuncs,
+    };
+    const withDialect = (sqlDialect) => configs.with_sql_dialect(sqlDialect)(config);
+    const load = (sql, database, conf = config) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, conf, { database });
+      expect(errors, sql).to.eql([]);
+      return Utils.getTree(tree).children1.map(({ properties: { field, fieldSrc, operator, value, valueSrc } }) => (
+        [fieldSrc === "func" ? field.args.str.value : field, operator, ...value.map((v, i) => (
+          valueSrc[i] === "field" ? { field: v } : valueSrc[i] === "func" ? { func: v.func, args: v.args } : v ?? null
+        ))]
+      ));
+    };
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql", "Redshift"]) {
+      it(`${database}: name of a column`, () => {
+        for (const [sql, expected] of [
+          ["str = \"b\"", ["str", "equal", { field: "b" }]],
+          ["\"b\" = 'x'", ["b", "equal", "x"]],
+          ["\"b\" = \"str\"", ["b", "equal", { field: "str" }]],
+          ["LOWER(\"b\") = 'x'", ["b", "equal", "x"]],
+          ["\"b\" LIKE '%x%'", ["b", "like", "x"]],
+          ["\"b\" IS NULL", ["b", "is_null", null]],
+          ["COALESCE(\"b\", '') = ''", ["b", "is_empty"]],
+          ["num BETWEEN \"num2\" AND 5", ["num", "between", { field: "num2" }, 5]],
+          ["\"onlyInTable\" = 'x'", ["t.onlyInTable", "equal", "x"]],
+          ["str = \"\"", ["str", "equal", ""]],
+          ["str = 'b'", ["str", "equal", "b"]],
+        ]) {
+          expect(load(sql, database), sql).to.eql([expected]);
+        }
+      });
+    }
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino"]) {
+      it(`${database}: special chars in a name`, () => {
+        if (database !== "Trino") { // not supported by parser
+          expect(load("\"c\"\"d\" = 'x'", database)).to.eql([["c\"d", "equal", "x"]]);
+        }
+        expect(load("\"e\\n\" = 'x'", database)).to.eql([["e\\n", "equal", "x"]]);
+      });
+    }
+
+    it("Sqlite: string is used if there is no such column", () => {
+      // https://www.sqlite.org/quirks.html
+      expect(load("str = \"zz\"", "Sqlite")).to.eql([["str", "equal", "zz"]]);
+      expect(load("str LIKE \"%b%\"", "Sqlite")).to.eql([["str", "like", "b"]]);
+      expect(load("str IN (\"x\", 'y')", "Sqlite").length).to.equal(1);
+      // names are case-insensitive
+      expect(load("str = \"B\"", "Sqlite")).to.eql([["str", "equal", { field: "b" }]]);
+    });
+
+    it("Sqlite: only ASCII letters are case-insensitive in names", () => {
+      const conf = { ...config, fields: { ...config.fields, "é": text, "aé": text, "ſ": text, "K": text } };
+      expect(load("str = \"é\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "é" }]]);
+      expect(load("str = \"Aé\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "aé" }]]);
+      for (const name of ["É", "AÉ", "S", "s"]) {
+        expect(load(`str = "${name}"`, "Sqlite", conf), name).to.eql([["str", "equal", name]]);
+      }
+      expect(load("str = \"k\"", "Sqlite", conf)).to.eql([["str", "equal", { field: "K" }]]);
+      // \u212A is Kelvin sign, its lower case is "k"
+      expect(load("str = \"\u212A\"", "Sqlite", conf)).to.eql([["str", "equal", "\u212A"]]);
+    });
+
+    // Rest of conditions should be kept, and there should be exactly one error
+    const expectError = (cond, error, database, conf = config) => {
+      const { tree, errors } = SqlUtils.loadFromSql(`num = 1 AND ${cond}`, conf, { database });
+      if (error instanceof RegExp) {
+        expect(errors.length, cond).to.equal(1);
+        expect(errors[0]).to.match(error);
+      } else {
+        expect(errors, `${database}: ${cond}`).to.eql([error]);
+      }
+      expect(Utils.getTree(tree).children1.length, cond).to.equal(1);
+    };
+
+    for (const database of ["Sqlite", "TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql", "Redshift"]) {
+      it(`${database}: field that can't be used as a value is reported`, () => {
+        for (const [cond, error] of [
+          ["str LIKE \"b\"", "Operator \"like\" doesn't support field b as a value"],
+          ["str NOT LIKE \"b\"", "Operator \"not_like\" doesn't support field b as a value"],
+          ["str LIKE b", "Operator \"like\" doesn't support field b as a value"],
+          ["str LIKE LOWER(\"b\")", "Operator \"like\" doesn't support function as a value"],
+          ["str = \"str\"", "Can't compare field str with itself"],
+          ["str <> \"str\"", "Can't compare field str with itself"],
+          ["num BETWEEN 1 AND \"num\"", "Can't compare field num with itself"],
+          ["num BETWEEN \"num\" AND 5", "Can't compare field num with itself"],
+        ]) {
+          expectError(cond, error, database);
+        }
+      });
+    }
+
+    it("function that can't be used is reported", () => {
+      const argError = (error) => `Invalid value of arg String for func Lowercase: ${error}`;
+      for (const showErrorMessage of [false, true]) {
+        const conf = { ...config, settings: { ...config.settings, showErrorMessage } };
+        // unknown name in an argument
+        expectError("str = LOWER(\"zz\")", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str <> LOWER(zz)", argError("No config for field zz"), "MySQL", conf);
+        expectError("LOWER(\"zz\") = 'x'", argError("No config for field zz"), "TransactSQL", conf);
+        expectError("str = LOWER(UPPER(\"zz\"))", /No config for field zz$/, "TransactSQL", conf);
+        // function at the left side
+        expectError("LOWER(str) < b", "Operator less is not supported for field LOWER()", "TransactSQL", conf);
+        // argument of other type
+        expectError("str = LOWER(num)", argError("Field num is of type number, but expected text"), "TransactSQL", conf);
+        // only some functions are allowed for the field
+        const confWithFuncs = { ...conf, fields: { ...config.fields, title: { ...text, funcs: ["UPPER"] } } };
+        expectError("title = LOWER(b)", "Unsupported function LOWER for field title", "TransactSQL", confWithFuncs);
+        expect(load("title = UPPER(b)", "TransactSQL", confWithFuncs).length).to.equal(1);
+      }
+      for (const database of ["Sqlite", "TransactSQL", "MySQL"]) {
+        expect(load("str = LOWER(b)", database).length).to.equal(1);
+        expect(load("LOWER(UPPER(str)) = LOWER(UPPER(b))", database).length).to.equal(1);
+      }
+    });
+
+    it("select with numeric zero in list values", () => {
+      for (const listValues of [
+        [0, 1, 2],
+        ["", 0, 1, 2],
+        { 0: "0", 1: "1", 2: "2" },
+        [{ value: 0, title: "0" }, { value: 1, title: "1" }, { value: 2, title: "2" }],
+      ]) {
+        const status = { type: "select", fieldSettings: { listValues } };
+        const conf = {
+          ...config,
+          fields: { ...config.fields, status, statuses: { type: "multiselect", fieldSettings: { listValues } } },
+          funcs: {
+            ...BasicFuncs,
+            STATUS_NAME: {
+              label: "Status name", sqlFunc: "STATUS_NAME", returnType: "text",
+              args: { status: { ...status, valueSources: ["value"] } },
+            },
+          },
+        };
+        for (const sql of [
+          "str = STATUS_NAME(0)", "str = STATUS_NAME(1)", "STATUS_NAME(0) = str",
+          "status IN (0, 1)", "status IN (1, 2)", "status NOT IN (0)",
+        ]) {
+          const descr = `${sql}, ${JSON.stringify(listValues)}`;
+          const { tree, errors } = SqlUtils.loadFromSql(sql, conf);
+          expect(errors, descr).to.eql([]);
+          const { fixedTree, allErrors } = Utils.sanitizeTree(tree, conf);
+          expect(allErrors, descr).to.eql([]);
+          expect(Utils.sqlFormat(fixedTree, conf), descr).to.equal(sql);
+        }
+        expectError("str = STATUS_NAME(3)",
+          "Invalid value of arg status for func Status name: Value 3 is not in the list of allowed values", "Sqlite", conf);
+      }
+    });
+
+    it("operand that validation would replace is reported", () => {
+      const withFields = (fields, settings) => ({
+        ...config,
+        fields: { ...config.fields, ...fields },
+        settings: { ...config.settings, ...settings },
+      });
+      // invalid value is replaced with a default value
+      const title = { ...text, fieldSettings: { defaultValue: "b" } };
+      const conf = withFields({ title });
+      for (const op of ["=", "<>"]) {
+        expectError(`title ${op} "title"`, "Can't compare field title with itself", "Sqlite", conf);
+      }
+      expectError("title <> LOWER(num)",
+        "Invalid value of arg String for func Lowercase: Field num is of type number, but expected text", "Sqlite", conf);
+      expect(load("title <> \"b\"", "Sqlite", conf)).to.eql([["title", "not_equal", { field: "b" }]]);
+
+      // constant is changed to fit the limits
+      const score = { type: "number", fieldSettings: { min: 0, max: 10 } };
+      expectError("score BETWEEN num AND 11", "Value 11 should be from 0 to 10", "Sqlite", withFields({ score }));
+      expect(load("score BETWEEN num AND 10", "Sqlite", withFields({ score })).length).to.equal(1);
+      // tip: with this setting the constant is not changed, and user can see the error
+      const confWithErrors = withFields({ score, title }, { showErrorMessage: true });
+      expect(load("score BETWEEN num AND 11", "Sqlite", confWithErrors)).to.eql([["score", "between", { field: "num" }, 11]]);
+      expectError("title <> \"title\"", "Can't compare field title with itself", "Sqlite", confWithErrors);
+      expectError("title <> LOWER(5)", /^Invalid value of arg String for func Lowercase: Value should have JS type string/, "Sqlite", confWithErrors);
+
+      // argument of a function
+      const funcs = {
+        ...BasicFuncs,
+        LEFT: {
+          label: "Left", sqlFunc: "LEFT", returnType: "text",
+          args: {
+            str: { type: "text", valueSources: ["value", "field"] },
+            len: { type: "number", valueSources: ["value"], defaultValue: 1, fieldSettings: { max: 5 } },
+          },
+        },
+      };
+      const confWithFunc = { ...config, funcs };
+      expect(load("str = LEFT(b, 5)", "MySQL", confWithFunc).length).to.equal(1);
+      expectError("str = LEFT(b, 6)",
+        "Invalid value of arg len for func Left: Value 6 should be less than or equal to 5", "MySQL", confWithFunc);
+      expectError("str = LEFT(b, 'x')", /^Invalid value of arg len for func Left: Value should have JS type number/, "MySQL", confWithFunc);
+      expectError("LEFT(b, 6) = str", /Value 6 should be less than or equal to 5$/, "MySQL", confWithFunc);
+      // value of a case
+      const confWithCases = {
+        ...confWithFunc,
+        settings: { ...config.settings, caseValueField: { type: "text", valueSources: ["value", "func"] } },
+      };
+      const importCaseErrors = (sql) => SqlUtils.loadFromSql(sql, confWithCases, { database: "MySQL" }).errors;
+      expect(importCaseErrors("IF(num = 1, LEFT(b, 5), 'y')")).to.eql([]);
+      expect(importCaseErrors("IF(num = 1, LEFT(b, 6), 'y')")).to.eql([
+        "Invalid value of arg len for func Left: Value 6 should be less than or equal to 5"
+      ]);
+    });
+
+    it("value of a case that can't be used is reported", () => {
+      const withValueSources = (valueSources) => ({
+        ...config,
+        settings: { ...config.settings, caseValueField: { type: "text", valueSources } },
+      });
+      const importCases = (sql, valueSources = ["value", "field", "func"]) => {
+        const { tree, errors } = SqlUtils.loadFromSql(sql, withValueSources(valueSources), { database: "TransactSQL" });
+        return { errors, values: tree && Utils.getTree(tree).children1.map(c => c.properties.value[0]) };
+      };
+      const argError = "Invalid value of arg String for func Lowercase: No config for field zz";
+      for (const [sql, error] of [
+        ["IF(num = 1, LOWER(\"zz\"), 'y')", argError],
+        ["IF(num = 1, 'x', LOWER(\"zz\"))", argError],
+        ["IF(num = 1, \"zz\", 'y')", "No config for field zz"],
+        ["IF(str = LOWER(\"zz\"), 'x', 'y')", argError],
+      ]) {
+        expect(importCases(sql), sql).to.eql({ errors: [error], values: undefined });
+      }
+      expect(importCases("IF(num = 1, \"b\", 'y')")).to.eql({ errors: [], values: ["b", "y"] });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')").errors).to.eql([]);
+      expect(importCases("IF(num = 1, \"b\", 'y')", ["value"])).to.eql({
+        errors: ["Field b can't be used as a value of CASE"], values: undefined
+      });
+      expect(importCases("IF(num = 1, LOWER(\"b\"), 'y')", ["value", "field"])).to.eql({
+        errors: ["Function can't be used as a value of CASE"], values: undefined
+      });
+    });
+
+    it("comparison that is forbidden by config is reported", () => {
+      const conf = {
+        ...config,
+        settings: { ...config.settings, canCompareFieldWithField: (_left, _leftConf, right) => right !== "b" },
+      };
+      expectError("str = \"b\"", "Can't compare field str with b", "Sqlite", conf);
+      expect(load("\"b\" = \"str\"", "Sqlite", conf)).to.eql([["b", "equal", { field: "str" }]]);
+    });
+
+    it("comparison of a function with its argument is supported", () => {
+      expect(load("LOWER(\"str\") = \"str\"", "Sqlite")).to.eql([["str", "equal", { field: "str" }]]);
+    });
+
+    it("name in ESCAPE is reported", () => {
+      const error = "ESCAPE should be a string, but got field b";
+      // tip: ESCAPE is not supported by parser for TransactSQL, DB2 and Athena
+      for (const database of ["Sqlite", "Snowflake", "Trino", "Postgresql", "Redshift", undefined]) {
+        expectError("str LIKE 'abx%' ESCAPE \"b\"", error, database);
+        expectError("str NOT LIKE 'abx%' ESCAPE \"b\"", error, database);
+      }
+      expectError("str LIKE 'abx%' ESCAPE \"B\"", error, "Sqlite");
+      expectError("str LIKE 'a!%x%' ESCAPE \"!\"", "ESCAPE should be a string, but got field !", "Snowflake");
+      expectError("str LIKE 'abx%' ESCAPE \"b\"", error, "MySQL", withDialect("PostgreSQL"));
+    });
+
+    it("string in double quotes can be used in ESCAPE", () => {
+      expect(load("str LIKE 'a!%x%' ESCAPE \"!\"", "Sqlite")).to.eql([["str", "starts_with", "a%x"]]);
+      expect(load("str LIKE 'ab%x%' ESCAPE \"b\"", "MySQL")).to.eql([["str", "starts_with", "a%x"]]);
+      expect(load("str LIKE 'ab%x%' ESCAPE \"b\"", "Sqlite", withDialect("MySQL"))).to.eql([["str", "starts_with", "a%x"]]);
+    });
+
+    it("unknown name is reported for other databases", () => {
+      for (const database of ["TransactSQL", "Snowflake", "DB2", "Athena", "Trino", "Postgresql"]) {
+        expectError("str = \"zz\"", "No config for field zz", database);
+      }
+    });
+
+    it("it's a string for MySQL, Hive and BigQuery", () => {
+      for (const database of ["MySQL", "MariaDB", "Hive", "BigQuery"]) {
+        expect(load("str = \"b\"", database)).to.eql([["str", "equal", "b"]]);
+      }
+    });
+
+    it("sqlDialect has priority over database", () => {
+      expect(load("str = \"b\"", "Sqlite", withDialect("MySQL"))).to.eql([["str", "equal", "b"]]);
+      expect(load("str = \"b\"", "TransactSQL", withDialect("BigQuery"))).to.eql([["str", "equal", "b"]]);
+      expect(load("str = \"b\"", "MySQL", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
+      expect(load("str = \"b\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", { field: "b" }]]);
+      expect(load("str = \"zz\"", "Sqlite", withDialect("PostgreSQL"))).to.eql([["str", "equal", "zz"]]);
+    });
+  });
+
   describe("import of unsupported SQL expressions", () => {
     const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
     const getRule = (sql, options) => {

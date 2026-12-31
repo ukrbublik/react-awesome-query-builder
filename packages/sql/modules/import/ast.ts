@@ -156,8 +156,13 @@ const processBinaryOp = (expr: BinaryExpr, meta: Meta, not = false): OutLogic | 
   if (operator === "LIKE" || operator === "NOT LIKE") {
     const pattern = children[1];
     if (typeof pattern.value === "string" && isTextType(pattern.valueType)) {
-      const escape = (expr.right as ValueWithEscape).escape?.value;
-      const normPattern = normalizeLikePattern(pattern.value, escape ? getExprStringValue(escape, meta) : undefined, meta);
+      const escapeExpr = (expr.right as ValueWithEscape).escape?.value;
+      const escape = escapeExpr && processValue(escapeExpr, meta);
+      if (escape?.field) {
+        meta.errors.push(`ESCAPE should be a string, but got field ${escape.field}`);
+        return undefined;
+      }
+      const normPattern = normalizeLikePattern(pattern.value, escape ? String(escape.value) : undefined, meta);
       if (normPattern === undefined) {
         return undefined;
       }
@@ -282,11 +287,6 @@ const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number
   return value;
 };
 
-const getExprStringValue = (expr: ValueExpr, meta: Meta, not = false): string => {
-  const v = getExprValue(expr, meta, not);
-  return String(v);
-};
-
 const processExprList = (expr: ExprList, meta: Meta, not = false): OutLogic | undefined => {
   const children = processOperands(expr.value, meta);
   if (!children) {
@@ -320,6 +320,18 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
   const {type} = expr as ValueExpr;
+  const { doubleQuotes } = meta;
+  if (type as string === "double_quote_string" && expr.value !== "" && doubleQuotes && doubleQuotes !== "string") {
+    const name = getIdentifier(expr as ValueExpr, meta).replace(/""/g, "\"");
+    const column = doubleQuotes === "nameOrString" ? meta.findColumn?.(name) : name;
+    return column ? {
+      field: column,
+      fieldParts: [column],
+    } : {
+      valueType: "single_quote_string",
+      value: name,
+    };
+  }
   const value = getExprValue(expr as ValueExpr, meta, not);
   if (type as string === "default") {
     // eg. E'abc' in PostgreSQL
