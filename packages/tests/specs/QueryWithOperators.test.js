@@ -1930,6 +1930,264 @@ describe("query with ops", () => {
     });
   });
 
+  describe("import of decimals and big numbers from SQL", () => {
+    const listValues = [1, 2, 1.5, 0.25, 1000];
+    const getConfig = (settings) => ({
+      ...BasicConfig,
+      fields: {
+        str: { type: "text" },
+        num: { type: "number" },
+        num2: { type: "number" },
+        status: { type: "select", fieldSettings: { listValues } },
+        tags: { type: "multiselect", fieldSettings: { listValues } },
+      },
+      funcs: {
+        ...BasicFuncs,
+        DOUBLE: {
+          returnType: "number",
+          sqlFunc: "DOUBLE",
+          args: { x: { type: "number", valueSources: ["value", "field"] } },
+        },
+      },
+      settings: { ...BasicConfig.settings, ...settings },
+    });
+    const load = (sql, options, settings) => {
+      const config = getConfig(settings);
+      const { tree, errors } = SqlUtils.loadFromSql(sql, config, options);
+      const { fixedTree, fixedErrors } = tree ? Utils.sanitizeTree(tree, config) : {};
+      expect(fixedErrors ?? [], sql).to.eql([]);
+      return { errors, sql: fixedTree && Utils.sqlFormat(fixedTree, config) };
+    };
+    const lostPrecision = (literal) => `Number ${literal} can't be imported without losing precision`;
+    const changed = (literal, num) => `Number ${literal} can't be imported, because it would be changed to ${num}`;
+
+    it("decimal is imported as a number", () => {
+      for (const [sql, expected = sql] of [
+        ["num = 1.5"], ["num <> -1.5"], ["num > 0.1"], ["num = .5", "num = 0.5"], ["1.5 < num", "num > 1.5"],
+        ["num BETWEEN 0.5 AND 1.5"], ["num NOT BETWEEN 0.5 AND 2"], ["num = 1.50", "num = 1.5"],
+        ["num = 0.30000000000000004"], ["num = 123456789.123456"], ["num = 1.500000000000000000000", "num = 1.5"],
+        ["num = 1.5e-10"], ["num = 1.5E-10", "num = 1.5e-10"], ["num = 0.0000001", "num = 1e-7"],
+        ["DOUBLE(1.5) = num2", "DOUBLE(1.5) = num2"], ["num = DOUBLE(0.1)"], ["DOUBLE(num2) = 2.5"],
+        ["num = 1.5 * num2 + 0.1", "num = (1.5 * num2 + 0.1)"],
+      ]) {
+        expect(load(sql), sql).to.eql({ errors: [], sql: expected });
+      }
+      const { tree } = SqlUtils.loadFromSql("num BETWEEN 0.5 AND 1.50", getConfig());
+      expect(Utils.getTree(tree).children1[0].properties.value).to.eql([0.5, 1.5]);
+    });
+
+    it("integral decimal can be compared with a number field", () => {
+      for (const [sql, expected] of [
+        ["num = 1.0", "num = 1"], ["num >= 10.00", "num >= 10"], ["num = -0.0", "num = 0"], ["1.0 = num", "num = 1"],
+        ["num BETWEEN 1.0 AND 2.0", "num BETWEEN 1 AND 2"], ["num = 1e3", "num = 1000"], ["num < 1.5e+3", "num < 1500"],
+        ["DOUBLE(num2) = 1.0", "DOUBLE(num2) = 1"],
+      ]) {
+        expect(load(sql), sql).to.eql({ errors: [], sql: expected });
+      }
+    });
+
+    it("big integers", () => {
+      for (const num of ["9007199254740991", "9007199254740992", "-9007199254740991", "1000000000000000000", "1000000000000000100"]) {
+        expect(load(`num = ${num}`)).to.eql({ errors: [], sql: `num = ${num}` });
+      }
+      expect(load("num = 007")).to.eql({ errors: [], sql: "num = 7" });
+    });
+
+    it("loss of precision is reported", () => {
+      for (const literal of [
+        "0.10000000000000001", "1e-400", "1e309", "-1e309", "9007199254740993", "12345678901234567890", "12345678901234567890.5",
+        // tip: these ones are rounded by the parser
+        "0.1234567890123456789", "1.50000000000000000001", "-1.00000000000000000001", "0.99999999999999999999",
+      ]) {
+        for (const sql of [
+          `num = ${literal}`, `${literal} = num`, `num BETWEEN ${literal} AND 5`, `num = DOUBLE(${literal})`,
+          `status = ${literal}`, `status IN (${literal}, 2)`, `str = ${literal}`,
+        ]) {
+          const { errors, sql: res } = load(`num2 = 1 AND ${sql}`);
+          expect(errors[0], sql).to.equal(lostPrecision(literal));
+          expect(res, sql).to.equal("num2 = 1");
+        }
+      }
+    });
+
+    it("big integral decimal is reported", () => {
+      // tip: in SQLite `num = 1000000000000000100.0` matches integer 1000000000000000128, but `num = 1000000000000000100` doesn't
+      for (const [literal, num] of [
+        ["1000000000000000100.0", "1000000000000000100"], ["1.0000000000000001e18", "1000000000000000100"], ["-1e18", "-1000000000000000000"],
+        ["9007199254740992.0", "9007199254740992"], ["1000000000000000000000", "1e+21"],
+      ]) {
+        for (const sql of [`num = ${literal}`, `${literal} < num`, `num BETWEEN ${literal} AND 5`]) {
+          expect(load(sql).errors, sql).to.eql([changed(literal, num)]);
+        }
+      }
+      expect(load("num = 9007199254740991.0")).to.eql({ errors: [], sql: "num = 9007199254740991" });
+    });
+
+    it("integral decimal without digits after the point", () => {
+      const big = "1000000000000000100";
+      for (const database of ["Sqlite", "MySQL", "MariaDB"]) {
+        expect(load("num = 5. AND num2 = -7.", { database }), database).to.eql({ errors: [], sql: "(num = 5 AND num2 = -7)" });
+        for (const sql of [`num = ${big}.`, `${big}. = num`, `num BETWEEN 1 AND ${big}.`]) {
+          expect(load(sql, { database }).errors, `${database}: ${sql}`).to.eql([changed(`${big}.`, big)]);
+        }
+        expect(load("num = -9007199254740993.", { database }).errors, database).to.eql([lostPrecision("-9007199254740993.")]);
+        expect(load(`num = ${big} AND num2 = ${big}.`, { database }), database).to.eql({ errors: [changed(`${big}.`, big)], sql: `num = ${big}` });
+        expect(load(`num2 = 5.AND num = ${big}.AND str = '5. ${big}.'`, { database }), database)
+          .to.eql({ errors: [changed(`${big}.`, big)], sql: `(num2 = 5 AND str = '5. ${big}.')` });
+      }
+    });
+
+    it("same number with a point in other places doesn't matter", () => {
+      const num = "9007199254740992";
+      for (const database of ["Sqlite", "MySQL", "MariaDB"]) {
+        for (const [sql, expected] of [
+          [`num = ${num} /* ID ${num}. */ AND str = 'same'`, `(num = ${num} AND str = 'same')`],
+          [`num = ${num} -- ${num}.\n AND str = 'same'`, `(num = ${num} AND str = 'same')`],
+          [`num = ${num} AND str = 'ID ${num}.'`, `(num = ${num} AND str = 'ID ${num}.')`],
+          [`SELECT ${num}. FROM t WHERE num = ${num}`, `num = ${num}`],
+          [`SELECT ${num}.FROM t WHERE num = -${num} LIMIT ${num}`, `num = -${num}`],
+          [`num BETWEEN 5.AND ${num}`, `num BETWEEN 5 AND ${num}`],
+        ]) {
+          expect(load(sql, { database }), `${database}: ${sql}`).to.eql({ errors: [], sql: expected });
+        }
+        expect(load(`num = ${num} AND num2 = ${num}.AND str = '${num}.'`, { database }), database)
+          .to.eql({ errors: [changed(`${num}.`, num)], sql: `(num = ${num} AND str = '${num}.')` });
+      }
+      // tip: number without a space after it is supported by parser only for SQLite
+      expect(load(`num = ${num}AND str = '${num}.'`, { database: "Sqlite" })).to.eql({ errors: [], sql: `(num = ${num} AND str = '${num}.')` });
+      // names can start with a digit
+      expect(load(`num = ${num}abc AND num2 = ñ5.x`, { database: "MySQL" }).errors).to.eql([`No config for field ${num}abc`, "No config for field ñ5.x"]);
+    });
+
+    it("strings in $$ and names in [] are skipped in the source", () => {
+      for (const [before, database] of [["SELECT [it's] FROM t WHERE", "TransactSQL"], ["SELECT $$it's$$ FROM t WHERE", "Postgresql"], ["SELECT $a$it's$a$ FROM t WHERE", "Postgresql"]]) {
+        expect(load(`${before} num = 0.9999999999999999999 AND str = 'b'`, { database }), before)
+          .to.eql({ errors: [lostPrecision("0.9999999999999999999")], sql: "str = 'b'" });
+        expect(load(`${before} num = 1.50000000000000000000 AND str = 'b'`, { database }), before)
+          .to.eql({ errors: [], sql: "(num = 1.5 AND str = 'b')" });
+      }
+    });
+
+    it("big negative numbers", () => {
+      // tip: parser changes them to -9007199254740992, -1e+28
+      expect(load("num = -9007199254740993").errors).to.eql([lostPrecision("-9007199254740993")]);
+      expect(load("num BETWEEN -9999999999999999999999999999.5 AND 5").errors).to.eql([lostPrecision("-9999999999999999999999999999.5")]);
+      expect(load("num = -9007199254740992 AND num2 = -9007199254740993")).to.eql({ errors: [lostPrecision("-9007199254740993")], sql: "num = -9007199254740992" });
+      expect(load("num = -1000000000000000100")).to.eql({ errors: [], sql: "num = -1000000000000000100" });
+      // not found in the source
+      const sql = "SELECT 1 /* a /* b */ it's */ FROM t WHERE str = 'b' AND num =";
+      expect(load(`${sql} -9007199254740993 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-9007199254740992")], sql: "(str = 'b' AND str = 'c')" });
+      expect(load(`${sql} -9999999999999999999999999999.5 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-1e+28")], sql: "(str = 'b' AND str = 'c')" });
+    });
+
+    it("index of a value is reported", () => {
+      // tip: parser for Snowflake treats .e3 as an index
+      expect(load("num = 5.e3 AND num2 = 1", { database: "Snowflake" })).to.eql({ errors: ["Index of array is not supported"], sql: "num2 = 1" });
+      expect(load("num = 5.e3", { database: "Sqlite" })).to.eql({ errors: [], sql: "num = 5000" });
+    });
+
+    it("name in quotes is not a number", () => {
+      for (const [sql, database, field = "1e3"] of [
+        ["num = \"1e3\"", "Postgresql"], ["num = `1e3`", "MySQL"], ["num = `1e3`", "MariaDB"], ["num = t.1e3", "MySQL", "t.1e3"],
+      ]) {
+        expect(load(`num2 = 1 AND ${sql}`, { database }), sql).to.eql({ errors: [`No config for field ${field}`], sql: "num2 = 1" });
+      }
+      // tip: for SQLite it's a string if there is no such column
+      expect(load("num = \"1e3\"", { database: "Sqlite" })).to.eql({ errors: [], sql: "num = '1e3'" });
+    });
+
+    it("decimals with same rounded value don't affect each other", () => {
+      const [bad, good] = ["1.50000000000000000001", "1.50000000000000000000"];
+      expect(load(`SELECT ${bad} FROM t WHERE num = ${good}`)).to.eql({ errors: [], sql: "num = 1.5" });
+      expect(load(`num = ${good} AND num2 = ${bad}`)).to.eql({ errors: [lostPrecision(bad)], sql: "num = 1.5" });
+      expect(load(`num = ${bad} AND num2 = ${good}`)).to.eql({ errors: [lostPrecision(bad)], sql: "num2 = 1.5" });
+      expect(load(`num = ${bad} AND num2 = -1.50000000000000000002`).errors).to.eql([lostPrecision(bad), lostPrecision("-1.50000000000000000002")]);
+      // tip: parser can't process decimals with more than 100 digits
+      expect(load(`num = 1.5${"0".repeat(120)}`)).to.eql({ errors: [], sql: "num = 1.5" });
+    });
+
+    it("rounded decimal is reported even if it's not found in the source", () => {
+      for (const [before, database] of [["num2 = 1 /* a /* b */ it's */ AND", "Postgresql"], ["num2 = 1 /* a /* b */ it's */ AND", "TransactSQL"]]) {
+        for (const [literal, rounded] of [
+          ["1.50000000000000000001", "1.50000000000000000000"], ["0.9999999999999999999", "1.0000000000000000000"], ["-0.99999999999999999999999999999", "-1.00000000000000000000000000000"],
+        ]) {
+          const { errors, sql } = load(`${before} num = ${literal} AND str = 'b'`, { database });
+          expect(errors, `${before} ${literal}`).to.include(lostPrecision(rounded));
+          expect(sql, `${before} ${literal}`).to.equal("(num2 = 1 AND str = 'b')");
+        }
+      }
+      expect(load("num = .12345678901234 AND num2 = 1234567890.12345")).to.eql({ errors: [], sql: "(num = 0.12345678901234 AND num2 = 1234567890.12345)" });
+    });
+
+    it("digits inside strings, names and comments are not numbers", () => {
+      const digits = "1.50000000000000000001";
+      for (const [sql, expected] of [
+        [`num = 1.5 AND str = '${digits}'`, `(num = 1.5 AND str = '${digits}')`],
+        [`str = 'it''s ${digits}' AND num = 1.5`, `(str = 'it\\'s ${digits}' AND num = 1.5)`],
+        [`num = 1.5 /* ${digits} */`, "num = 1.5"],
+        [`num = 1.5 -- ${digits}`, "num = 1.5"],
+        ["str = '1e3 1.000000000000e3 1.5e+000000000000' AND num = 1.5e3", "(str = '1e3 1.000000000000e3 1.5e+000000000000' AND num = 1500)"],
+        // tip: same number, but without loss of precision
+        ["num = 1.50 AND num2 = 1.50000000000000000000", "(num = 1.5 AND num2 = 1.5)"],
+      ]) {
+        expect(load(sql), sql).to.eql({ errors: [], sql: expected });
+      }
+      // tip: quote in a comment doesn't start a string
+      for (const [comment, database] of [["# it's", "MySQL"], ["-- it's", "Sqlite"], ["/* it's */", "Postgresql"], ["// it's", "Snowflake"]]) {
+        expect(load(`num = 1 ${comment}\n AND num2 = ${digits} AND str = '${digits}'`, { database }), comment)
+          .to.eql({ errors: [lostPrecision(digits)], sql: `(num = 1 AND str = '${digits}')` });
+      }
+      expect(load(`num = 1.5 AND str = 'it\\'s ${digits}'`, { database: "MySQL" }).errors).to.eql([]);
+      expect(load(`num = 1.5 AND str = 'a\\' AND num2 = ${digits}`, { database: "Postgresql" }, { sqlDialect: "PostgreSQL" }).errors)
+        .to.eql([lostPrecision(digits)]);
+    });
+
+    it("integral decimal is reported if type of the literal is important", () => {
+      // tip: for a text column in SQLite `status = 1.0` is same as `status = '1.0'`
+      for (const [sql, literal, num] of [
+        ["status = 1.0", "1.0", 1], ["status IN (1.0, 2)", "1.0", 1], ["status NOT IN (2, 1e3)", "1e3", 1000], ["1e3 = status", "1e3", 1000],
+        ["num = DOUBLE(1.0)", "1.0", 1], ["num = 2.0 * num2 + 1", "2.0", 2], ["str = 1.0", "1.0", 1],
+        ["IF(num2 = 2, 1.0, 5)", "1.0", 1],
+      ]) {
+        expect(load(sql).errors[0], sql).to.equal(changed(literal, num));
+      }
+      expect(load("status = 5.", { database: "Sqlite" }).errors).to.eql([changed("5.", 5)]);
+    });
+
+    it("decimal is not converted to a string for a text field", () => {
+      for (const num of ["1", "1.5"]) {
+        expect(load(`str = ${num}`).errors).to.eql(["Value should have type text, but got value of type number"]);
+      }
+    });
+
+    it("list with decimals", () => {
+      expect(load("status IN (1.5, 2)")).to.eql({ errors: [], sql: "status IN (1.5, 2)" });
+      expect(load("status NOT IN (0.25, 1.50)")).to.eql({ errors: [], sql: "status NOT IN (0.25, 1.5)" });
+      expect(load("status IN (1.7, 2)").errors).to.eql(["Value 1.7 is not in the list of allowed values"]);
+    });
+
+    it("exponential notation is reported if it's an approximate number in the database", () => {
+      // tip: for a column of type DECIMAL in MySQL `num = 1.0e3` can match more rows than `num = 1000`
+      const cases = [["num = 1.5e3", changed("1.5e3", 1500)], ["num = 0.0000001", changed("0.0000001", "1e-7")]];
+      for (const [sql, error] of cases) {
+        for (const database of ["MySQL", "MariaDB", "TransactSQL"]) {
+          expect(load(sql, { database }).errors, `${sql} ${database}`).to.eql([error]);
+        }
+        expect(load(sql, undefined, { sqlDialect: "MySQL" }).errors, sql).to.eql([error]);
+        for (const [database, sqlDialect] of [["Postgresql"], ["Sqlite"], ["BigQuery"], [undefined, "PostgreSQL"], [undefined, "BigQuery"]]) {
+          expect(load(sql, database && { database }, { sqlDialect }).errors, `${sql} ${database} ${sqlDialect}`).to.eql([]);
+        }
+      }
+      // tip: parser returns it as a name
+      for (const sql of ["num = 1e3", "1e3 = num"]) {
+        expect(load(sql, { database: "MySQL" }).errors, sql).to.eql([changed("1e3", 1000)]);
+      }
+      expect(load("num = 1e-10", { database: "MySQL" })).to.eql({ errors: [], sql: "num = 1e-10" });
+      expect(load("num = 1.5e-10", { database: "MySQL" })).to.eql({ errors: [], sql: "num = 1.5e-10" });
+      expect(load("num = 1.5", { database: "MySQL" })).to.eql({ errors: [], sql: "num = 1.5" });
+    });
+  });
+
   describe("import of unsupported SQL expressions", () => {
     const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
     const getRule = (sql, options) => {

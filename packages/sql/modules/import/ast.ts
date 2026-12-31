@@ -3,6 +3,7 @@
 import { SqlDialect, Utils } from "@react-awesome-query-builder/core";
 import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
+import { processNumber, restoreNumbers } from "./numbers";
 import {
   // ext
   ConjExpr, BinaryExpr, UnaryExpr, AnyExpr, Logic, BaseExpr, ColumnRefExt, NameExpr,
@@ -281,7 +282,7 @@ const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number
     value = !value;
   }
   if (typeof value === "string") {
-    value = unescapeString(value, expr.type, meta);
+    value = unescapeString(restoreNumbers(value, meta), expr.type, meta);
   }
   // todo: date literals?
   return value;
@@ -321,6 +322,11 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
   const {type} = expr as ValueExpr;
   const { doubleQuotes } = meta;
+  if ((expr as unknown as ColumnRefExt).array_index?.length) {
+    // tip: Eg. `5.e3` for Snowflake is parsed as 5 with an index
+    meta.errors.push("Index of array is not supported");
+    return undefined;
+  }
   if (type as string === "double_quote_string" && expr.value !== "" && doubleQuotes && doubleQuotes !== "string") {
     const name = getIdentifier(expr as ValueExpr, meta).replace(/""/g, "\"");
     const column = doubleQuotes === "nameOrString" ? meta.findColumn?.(name) : name;
@@ -331,6 +337,9 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
       valueType: "single_quote_string",
       value: name,
     };
+  }
+  if (["number", "bigint"].includes(type)) {
+    return processNumber(expr.value as number | string, type, meta);
   }
   const value = getExprValue(expr as ValueExpr, meta, not);
   if (type as string === "default") {
@@ -346,9 +355,10 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
 };
 
 // Names of columns, tables and functions. Unlike in string literals, \ is a regular char there, except for BigQuery
-const getIdentifier = (expr: string | { value: unknown }, { sqlDialect }: Meta): string => {
+const getIdentifier = (expr: string | { value: unknown }, meta: Meta): string => {
+  const { sqlDialect } = meta;
   // see `hideEscapeSequences`
-  const name = String(typeof expr === "string" ? expr : expr.value).replace(/\\\\/g, "\\");
+  const name = restoreNumbers(String(typeof expr === "string" ? expr : expr.value), meta).replace(/\\\\/g, "\\");
   // https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#quoted_identifiers
   return sqlDialect === "BigQuery" ? Utils.ExportUtils.SqlString.unescapeStr(name, sqlDialect) : name;
 };
