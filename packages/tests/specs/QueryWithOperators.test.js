@@ -2061,6 +2061,94 @@ describe("query with ops", () => {
     });
   });
 
+  describe("import of select values with other type than in the list from SQL", () => {
+    const getConfig = (listValues, settings) => {
+      const fieldSettings = { listValues };
+      const arg = { type: "select", valueSources: ["value", "field", "func"], fieldSettings };
+      return {
+        ...BasicConfig,
+        fields: { status: { type: "select", fieldSettings }, num: { type: "number" }, str: { type: "text" } },
+        funcs: {
+          NEXT: { sqlFunc: "NEXT", returnType: "select", fieldSettings, args: { x: arg } },
+          NAME: { sqlFunc: "NAME", returnType: "text", args: { x: arg } },
+        },
+        settings: { ...BasicConfig.settings, ...settings },
+      };
+    };
+    const load = (sql, conf) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, conf);
+      const { fixedTree, allErrors } = tree ? Utils.sanitizeTree(tree, conf) : {};
+      return { errors, allErrors: allErrors ?? [], sql: fixedTree && Utils.sqlFormat(fixedTree, conf) };
+    };
+    const isString = (value) => `Value '${value}' is a string, but in the list of allowed values it's a number`;
+    const isNumber = (value) => `Value ${value} is a number, but in the list of allowed values it's a string`;
+    const conditions = (value) => [
+      `status = ${value}`, `status <> ${value}`, `${value} = status`, `NOT (status = ${value})`,
+      `NEXT(status) = ${value}`, `status = NEXT(${value})`, `status = NEXT(NEXT(${value}))`,
+      `str = NAME(${value})`, `NAME(NEXT(${value})) = 'x'`,
+    ];
+
+    const expectReported = (cond, conf, error) => {
+      const res = load(`num = 1 AND ${cond}`, conf);
+      const isArg = /(NEXT|NAME)\([^s]/.test(cond);
+      expect(res, cond).to.eql(isArg && conf.settings.showErrorMessage
+        // tip: with this setting validation doesn't change arguments of functions
+        ? { errors: [], allErrors: [], sql: `(num = 1 AND ${cond})` }
+        : { errors: [error], allErrors: [], sql: "num = 1" });
+    };
+
+    it("string is reported if the list has the same value as a number", () => {
+      // tip: validation would convert "1" to 1, but `status = '1'` and `status = 1` can match different rows
+      const lists = [[0, 1, 1.5], [{ value: 0, title: "Zero" }, { value: 1, title: "One" }, { value: 1.5, title: "1.5" }]];
+      for (const showErrorMessage of [false, true]) {
+        for (const listValues of lists) {
+          const conf = getConfig(listValues, { showErrorMessage });
+          for (const value of ["0", "1", "1.5"]) {
+            for (const cond of conditions(`'${value}'`)) {
+              expectReported(cond, conf, isString(value));
+            }
+          }
+        }
+      }
+    });
+
+    it("number is reported if the list has the same value as a string", () => {
+      for (const showErrorMessage of [false, true]) {
+        const conf = getConfig(["0", "1", "1.5"], { showErrorMessage });
+        for (const value of ["0", "1", "1.5"]) {
+          for (const cond of conditions(value)) {
+            expectReported(cond, conf, isNumber(value));
+          }
+        }
+      }
+    });
+
+    it("value with same type is imported", () => {
+      for (const [listValues, value] of [[[0, 1, 1.5], "0"], [[0, 1, 1.5], "1.5"], [["0", "1", "1.5"], "'0'"], [["0", "1", "1.5"], "'1.5'"], [[0, "1"], "0"], [[0, "1"], "'1'"]]) {
+        for (const cond of conditions(value)) {
+          const { errors, allErrors, sql } = load(cond, getConfig(listValues));
+          expect({ errors, allErrors }, cond).to.eql({ errors: [], allErrors: [] });
+          expect(sql, cond).to.contain(value);
+        }
+      }
+    });
+
+    it("value of IF() is reported too", () => {
+      for (const [listValues, sql, error] of [
+        [[1, 2], "IF(num = 1, '1', 2)", isString("1")],
+        [["1", "2"], "IF(num = 1, '1', 2)", isNumber("2")],
+        [[1, 2], "IF(num = 1, 1, 2)"],
+        [["1", "2"], "IF(num = 1, '1', '2')"],
+      ]) {
+        const conf = getConfig(listValues);
+        conf.fields = { ...conf.fields, "!case_value": { type: "case_value", mainWidget: "case_value", fieldSettings: { listValues } } };
+        conf.settings = { ...conf.settings, caseValueField: { type: "select", valueSources: ["value"], fieldSettings: { listValues } } };
+        const { errors } = SqlUtils.loadFromSql(sql, conf);
+        expect(errors, sql).to.eql(error ? [error] : []);
+      }
+    });
+  });
+
   describe("import of decimals and big numbers from SQL", () => {
     const listValues = [1, 2, 1.5, 0.25, 1000];
     const getConfig = (settings) => ({

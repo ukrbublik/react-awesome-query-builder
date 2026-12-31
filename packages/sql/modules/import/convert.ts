@@ -12,7 +12,6 @@ import {
   ValidationError,
   JsonTree,
   ImmutableTree,
-  ListValues,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -242,6 +241,24 @@ const isUnusableOperandError = ({ key, args }: ValidationError): boolean => (
   UNUSABLE_OPERAND_ERRORS.includes(key) || !!(args?.argErrors as ValidationError[] | undefined)?.some(isUnusableOperandError)
 );
 
+// If the list of allowed values has "1", validation silently converts 1 to "1", and vice versa. Also in arguments of functions.
+// It can change the result: for a column without a type in SQLite `status = 1` and `status = '1'` match different rows
+const getChangedTypeError = (orig: unknown, fixed: unknown): string | undefined => {
+  if (orig && fixed && typeof orig === "object" && typeof fixed === "object") {
+    for (const key in orig) {
+      const error = getChangedTypeError((orig as Record<string, unknown>)[key], (fixed as Record<string, unknown>)[key]);
+      if (error) {
+        return error;
+      }
+    }
+  } else if (typeof orig === "string" && typeof fixed === "number") {
+    return `Value '${orig}' is a string, but in the list of allowed values it's a number`;
+  } else if (typeof orig === "number" && typeof fixed === "string") {
+    return `Value ${orig} is a number, but in the list of allowed values it's a string`;
+  }
+  return undefined;
+};
+
 // Returns undefined if validation keeps the item as is.
 // Otherwise (if the item is removed, or its operand is removed or replaced, eg. with a default value or max allowed value)
 //  returns errors that explain the reason (can be empty)
@@ -258,7 +275,10 @@ const getValidationErrors = (tree: JsonTree, meta: Meta, hasFieldOrFunc: boolean
     return item && [field, ...(value ?? [])].filter(v => (v ?? null) !== null);
   };
   const [origOperands, fixedOperands] = [origTree, fixedTree].map(getOperands);
-  // tip: Without errors value can be only normalized, eg. "1" -> 1 for select field
+  const changedTypeError = !errors.length && getChangedTypeError(origOperands, fixedOperands);
+  if (changedTypeError) {
+    return [changedTypeError];
+  }
   const isChanged = origOperands?.length !== fixedOperands?.length
     || !!errors.length && JSON.stringify(origOperands) !== JSON.stringify(fixedOperands);
   if (!isChanged && !(hasFieldOrFunc && errors.some(isUnusableOperandError))) {
@@ -293,17 +313,6 @@ const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
     value: `constant ${JSON.stringify(value[badInd])} as a value`,
   } as Record<string, string>)[valueSrc![badInd]!];
   return `Operator "${operator}" doesn't support ${descr}`;
-};
-
-// If the list of allowed values has "1", validation would silently convert 1 to "1".
-// It can change the result: for a column without a type in SQLite `status = 1` and `status = '1'` match different rows
-const validateNumberForSelect = (num: number, field: RuleProperties["field"], meta: Meta): string | undefined => {
-  const fieldConfig = Utils.ConfigUtils.getFieldConfig(meta.validationConfig!, field!) as { fieldSettings?: { listValues?: ListValues } } | null;
-  const listValues = fieldConfig?.fieldSettings?.listValues;
-  if (listValues && typeof Utils.ListUtils.getItemInListValues(listValues, num)?.value === "string") {
-    return `Value ${num} is a number, but in the list of allowed values it's a string`;
-  }
-  return undefined;
 };
 
 // Same as `validateRule()`, but for a value of a case
@@ -474,7 +483,6 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = false;
   }
 
-  let numberError: string | undefined;
   right.forEach((v, i) => {
     if (v) {
       properties.valueSrc![i] = v?.valueSrc as ValueSource;
@@ -486,7 +494,6 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (left?.valueType === "select" && v?.valueSrc === "value" && valueType === "number") {
         // tip: Values in the list can be numeric. If the value is not in the list, validation will report it
         valueType = "select";
-        numberError ??= validateNumberForSelect(v.value as number, properties.field, meta);
       }
       if (opValueTypes?.length === 1) {
         valueType = opValueTypes[0];
@@ -506,7 +513,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     properties,
   };
   // tip: should be called after reversing the operator
-  const error = validateRule(rule, meta) ?? numberError;
+  const error = validateRule(rule, meta);
   if (error) {
     meta.errors.push(error);
     return undefined;
