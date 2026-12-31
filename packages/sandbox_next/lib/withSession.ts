@@ -52,18 +52,23 @@ function sessionPassword(): string {
   return devSessionPassword;
 }
 
-export const sessionOptions: SessionOptions = {
-  cookieName: "raqb_sandbox",
-  password: sessionPassword(),
-  // secure: true should be used in production (HTTPS) but can't be used in development (HTTP)
-  cookieOptions: {
-    secure: process.env.NODE_ENV === "production",
-  },
-};
+// Built when a request needs a session, not when the module loads. Next.js
+// imports this file while collecting page data, and that build has no
+// SESSION_PASSWORD; the check still runs for a real request.
+function sessionOptions(): SessionOptions {
+  return {
+    cookieName: "raqb_sandbox",
+    password: sessionPassword(),
+    // secure: true should be used in production (HTTPS) but can't be used in development (HTTP)
+    cookieOptions: {
+      secure: process.env.NODE_ENV === "production",
+    },
+  };
+}
 
 export function withSessionRoute(handler: NextApiHandler) {
   return async (req: NextApiRequest, res: NextApiResponse) => {
-    req.session = await getIronSession<SessionIdentity>(req, res, sessionOptions);
+    req.session = await getIronSession<SessionIdentity>(req, res, sessionOptions());
     return handler(req, res);
   };
 }
@@ -77,7 +82,7 @@ export function withSessionSsr<
 ) {
   return async (context: GetServerSidePropsContext) => {
     const { req, res } = context;
-    const session = await getIronSession<SessionIdentity>(req, res, sessionOptions);
+    const session = await getIronSession<SessionIdentity>(req, res, sessionOptions());
     return handler({ ...context, req: Object.assign(req, { session }) });
   };
 }
