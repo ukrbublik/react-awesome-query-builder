@@ -28,9 +28,9 @@
   - Fixed import from SQL for conditions with a constant at the left side: `5 < num` is imported as `num > 5`. If a condition can't be used in a rule, import reports an error instead of losing the condition on validation. Eg. `1 = 1`, `num = NULL`, `str IN ('a', 'b')` for a text field
   - Fixed import of decimals and big numbers from SQL. Eg. `num = 1.5` was imported as `num = '1.5'`, `status IN (1.5, 2)` as `status IN ('1.5', 2)`
     - Comparison of a text field with a decimal, like `str = 1.5`, causes an import error, same as `str = 1`. Before, it was imported as `str = '1.5'`
-    - A number that can't be represented in JS without losing precision causes an import error. Eg. `0.10000000000000001`, `12345678901234567890`, `1e309`
+    - A number that can't be represented in JS without losing precision causes an import error. Eg. `0.10000000000000001`, `12345678901234567890`, `-9007199254740993`, `1e309`
     - `num = 1.0` is imported as `num = 1` for a number field. In other cases (select field, argument of a function, value of `IF()`) literals like `1.0` and `1e3` cause an import error, because `1.0` and `1` are not always interchangeable. Eg. for a text column in SQLite
-    - Integral decimals outside of the safe integer range, like `1000000000000000100.0`, cause an import error
+    - Integral decimals outside of the safe integer range, like `1000000000000000100.0` and `1000000000000000100.`, cause an import error
     - For databases other than PostgreSQL, SQLite and BigQuery, literals like `1.5e3` cause an import error, because comparison with them is approximate, but comparison with `1500` is not
   - Fixed numeric `0` in `listValues` of select and multiselect. Eg. validation and import from SQL crashed with `listValues: [0, 1, 2]`, and `0` could not be selected in autocomplete. Empty values (`""`, `null`) in `listValues` are skipped
   - Fixed import from SQL for comparison of a select field with a number, eg. `status = 1` with `listValues: [0, 1, 2]`. Before, it was removed by validation. If the value is not in the list, or the list has the same value as a string (`"1"`), import reports it
