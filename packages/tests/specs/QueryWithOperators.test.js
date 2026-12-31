@@ -1930,6 +1930,93 @@ describe("query with ops", () => {
     });
   });
 
+  describe("import of numeric values of select from SQL", () => {
+    const listValuesVariants = [
+      [0, 1, 2],
+      { 0: "Zero", 1: "One", 2: "Two" },
+      [{ value: 0, title: "Zero" }, { value: 1, title: "One" }, { value: 2, title: "Two" }],
+    ];
+    const getConfig = (fieldSettings, settings) => {
+      const status = { type: "select", fieldSettings };
+      return {
+        ...BasicConfig,
+        fields: { status, statuses: { type: "multiselect", fieldSettings }, num: { type: "number" } },
+        funcs: {
+          ...BasicFuncs,
+          GET_STATUS: {
+            label: "Get status", sqlFunc: "GET_STATUS", returnType: "select", fieldSettings,
+            args: { num: { type: "number", valueSources: ["value", "field"] } },
+          },
+        },
+        settings: { ...BasicConfig.settings, ...settings },
+      };
+    };
+    const load = (sql, conf) => {
+      const { tree, errors } = SqlUtils.loadFromSql(sql, conf);
+      const { fixedTree, allErrors } = tree ? Utils.sanitizeTree(tree, conf) : {};
+      return { errors, allErrors: allErrors ?? [], sql: fixedTree && Utils.sqlFormat(fixedTree, conf) };
+    };
+
+    it("value from the list is imported", () => {
+      for (const listValues of listValuesVariants) {
+        for (const [sql, expected = sql] of [
+          ["status = 0"], ["status = 1"], ["status <> 0"], ["status <> 1"],
+          ["status != 1", "status <> 1"],
+          ["0 = status", "status = 0"], ["1 = status", "status = 1"], ["1 <> status", "status <> 1"],
+          ["NOT (status = 1)"],
+          ["num = 1 AND status = 0", "(num = 1 AND status = 0)"],
+          ["status IN (0, 1)"],
+          ["GET_STATUS(num) = 1"],
+        ]) {
+          expect(load(sql, getConfig({ listValues })), `${sql}, ${JSON.stringify(listValues)}`)
+            .to.eql({ errors: [], allErrors: [], sql: expected });
+        }
+      }
+    });
+
+    it("value has type of the field", () => {
+      const conf = getConfig({ listValues: [0, 1] });
+      const { tree } = SqlUtils.loadFromSql("status = 0", conf);
+      const { operator, value, valueSrc, valueType } = Utils.getTree(tree).children1[0].properties;
+      expect({ operator, value, valueSrc, valueType }).to.eql({
+        operator: "select_equals", value: [0], valueSrc: ["value"], valueType: ["select"]
+      });
+    });
+
+    it("value is converted to a string if the list has strings", () => {
+      const conf = getConfig({ listValues: ["0", "1"] });
+      expect(load("status = 0", conf)).to.eql({ errors: [], allErrors: [], sql: "status = '0'" });
+      expect(load("1 <> status", conf)).to.eql({ errors: [], allErrors: [], sql: "status <> '1'" });
+    });
+
+    it("value that is not in the list is reported", () => {
+      for (const listValues of [...listValuesVariants, ["a", "b"]]) {
+        for (const [sql, value] of [
+          ["status = 3", 3], ["status <> 3", 3], ["3 = status", 3], ["status = -1", -1], ["status = 1.5", 1.5], ["status = 'x'", "x"],
+        ]) {
+          expect(load(sql, getConfig({ listValues })), `${sql}, ${JSON.stringify(listValues)}`)
+            .to.eql({ errors: [`Value ${value} is not in the list of allowed values`], allErrors: [], sql: undefined });
+        }
+      }
+      // tip: with this setting the rule is kept, and user can see the error
+      const kept = load("status = 3", getConfig({ listValues: [0, 1] }, { showErrorMessage: true }));
+      expect(kept.errors).to.eql([]);
+      expect(kept.sql).to.equal("status = 3");
+      expect(kept.allErrors.length).to.equal(1);
+    });
+
+    it("any value is imported if custom values are allowed", () => {
+      const conf = getConfig({ listValues: [0, 1], allowCustomValues: true });
+      expect(load("status = 3", conf)).to.eql({ errors: [], allErrors: [], sql: "status = 3" });
+    });
+
+    it("value of another type is still reported", () => {
+      const conf = getConfig({ listValues: [0, 1] });
+      expect(load("status = TRUE", conf).errors).to.eql(["Value should have type select, but got value of type boolean"]);
+      expect(load("status = num", conf).errors.length).to.equal(1);
+    });
+  });
+
   describe("import of unsupported SQL expressions", () => {
     const load = (sql, options) => SqlUtils.loadFromSql(sql, configs.with_all_types(BasicConfig), options);
     const getRule = (sql, options) => {

@@ -455,6 +455,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (valueType && opValueTypes && !opValueTypes.includes(valueType)) {
         meta.warnings.push(`Operator "${opKey}" supports value types [${opValueTypes.join(", ")}] but got ${valueType}`);
       }
+      if (left?.valueType === "select" && valueType === "number" && v?.valueSrc === "value") {
+        // tip: Values in the list can be numeric. If the value is not in the list, validation will report it
+        valueType = "select";
+      }
       if (opValueTypes?.length === 1) {
         valueType = opValueTypes[0];
       }
