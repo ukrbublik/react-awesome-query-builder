@@ -135,6 +135,7 @@ export const loadFromSql = (
   const marked = markNumbers(sqlStr, options);
   sqlStr = marked.sqlStr;
   meta.numberMark = marked.numberMark;
+  meta.markedSql = marked.sqlStr;
 
   const sqlParser = new NodeSqlParser();
   try {

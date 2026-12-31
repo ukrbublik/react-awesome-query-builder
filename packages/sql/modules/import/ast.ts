@@ -322,6 +322,11 @@ const processInterval = (expr: Interval, meta: Meta, not = false): OutLogic | un
 const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefined => {
   const {type} = expr as ValueExpr;
   const { doubleQuotes } = meta;
+  if ((expr as unknown as ColumnRefExt).array_index?.length) {
+    // tip: Eg. `5.e3` for Snowflake is parsed as 5 with an index
+    meta.errors.push("Index of array is not supported");
+    return undefined;
+  }
   if (type as string === "double_quote_string" && expr.value !== "" && doubleQuotes && doubleQuotes !== "string") {
     const name = getIdentifier(expr as ValueExpr, meta).replace(/""/g, "\"");
     const column = doubleQuotes === "nameOrString" ? meta.findColumn?.(name) : name;
@@ -334,7 +339,7 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
     };
   }
   if (["number", "bigint"].includes(type)) {
-    return processNumber(expr.value as number | string, meta);
+    return processNumber(expr.value as number | string, type, meta);
   }
   const value = getExprValue(expr as ValueExpr, meta, not);
   if (type as string === "default") {

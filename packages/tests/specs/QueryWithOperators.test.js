@@ -2154,6 +2154,38 @@ describe("query with ops", () => {
       expect(load("num = 9007199254740991.0")).to.eql({ errors: [], sql: "num = 9007199254740991" });
     });
 
+    it("integral decimal without digits after the point", () => {
+      const big = "1000000000000000100";
+      for (const database of ["Sqlite", "MySQL", "MariaDB"]) {
+        expect(load("num = 5. AND num2 = -7.", { database }), database).to.eql({ errors: [], sql: "(num = 5 AND num2 = -7)" });
+        for (const sql of [`num = ${big}.`, `${big}. = num`, `num BETWEEN 1 AND ${big}.`]) {
+          expect(load(sql, { database }).errors, `${database}: ${sql}`).to.eql([changed(`${big}.`, big)]);
+        }
+        expect(load("num = -9007199254740993.", { database }).errors, database).to.eql([lostPrecision("-9007199254740993.")]);
+        expect(load(`num = ${big} AND num2 = ${big}.`, { database }), database).to.eql({ errors: [changed(`${big}.`, big)], sql: `num = ${big}` });
+        expect(load(`num2 = 5.AND num = ${big}.AND str = '5. ${big}.'`, { database }), database)
+          .to.eql({ errors: [changed(`${big}.`, big)], sql: `(num2 = 5 AND str = '5. ${big}.')` });
+      }
+    });
+
+    it("big negative numbers", () => {
+      // tip: parser changes them to -9007199254740992, -1e+28
+      expect(load("num = -9007199254740993").errors).to.eql([lostPrecision("-9007199254740993")]);
+      expect(load("num BETWEEN -9999999999999999999999999999.5 AND 5").errors).to.eql([lostPrecision("-9999999999999999999999999999.5")]);
+      expect(load("num = -9007199254740992 AND num2 = -9007199254740993")).to.eql({ errors: [lostPrecision("-9007199254740993")], sql: "num = -9007199254740992" });
+      expect(load("num = -1000000000000000100")).to.eql({ errors: [], sql: "num = -1000000000000000100" });
+      // not found in the source
+      const sql = "SELECT $$it's$$ FROM t WHERE str = 'b' AND num =";
+      expect(load(`${sql} -9007199254740993 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-9007199254740992")], sql: "(str = 'b' AND str = 'c')" });
+      expect(load(`${sql} -9999999999999999999999999999.5 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-1e+28")], sql: "(str = 'b' AND str = 'c')" });
+    });
+
+    it("index of a value is reported", () => {
+      // tip: parser for Snowflake treats .e3 as an index
+      expect(load("num = 5.e3 AND num2 = 1", { database: "Snowflake" })).to.eql({ errors: ["Index of array is not supported"], sql: "num2 = 1" });
+      expect(load("num = 5.e3", { database: "Sqlite" })).to.eql({ errors: [], sql: "num = 5000" });
+    });
+
     it("name in quotes is not a number", () => {
       for (const [sql, database, field = "1e3"] of [
         ["num = \"1e3\"", "Postgresql"], ["num = `1e3`", "MySQL"], ["num = `1e3`", "MariaDB"], ["num = t.1e3", "MySQL", "t.1e3"],
@@ -2176,9 +2208,13 @@ describe("query with ops", () => {
 
     it("rounded decimal is reported even if it's not found in the source", () => {
       for (const [before, database] of [["SELECT [it's] FROM t WHERE", "TransactSQL"], ["str = $$it's$$ AND", "Postgresql"], ["num2 = 1 /* a /* b */ it's */ AND", "Postgresql"]]) {
-        const { errors, sql } = load(`${before} num = 1.50000000000000000001 AND str = 'b'`, { database });
-        expect(errors, before).to.include(lostPrecision("1.50000000000000000000"));
-        expect(sql, before).to.not.include("1.5");
+        for (const [literal, rounded] of [
+          ["1.50000000000000000001", "1.50000000000000000000"], ["0.9999999999999999999", "1.0000000000000000000"], ["-0.99999999999999999999999999999", "-1.00000000000000000000000000000"],
+        ]) {
+          const { errors, sql } = load(`${before} num = ${literal} AND str = 'b'`, { database });
+          expect(errors, `${before} ${literal}`).to.include(lostPrecision(rounded));
+          expect(sql, `${before} ${literal}`).to.be.oneOf(["str = 'b'", "(num2 = 1 AND str = 'b')"]);
+        }
       }
       expect(load("num = .12345678901234 AND num2 = 1234567890.12345")).to.eql({ errors: [], sql: "(num = 0.12345678901234 AND num2 = 1234567890.12345)" });
     });
