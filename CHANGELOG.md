@@ -30,6 +30,7 @@
     - Comparison of a text field with a decimal, like `str = 1.5`, causes an import error, same as `str = 1`. Before, it was imported as `str = '1.5'`
     - A number that can't be represented in JS without losing precision causes an import error. Eg. `0.10000000000000001`, `12345678901234567890`, `1e309`
     - `num = 1.0` is imported as `num = 1` for a number field. In other cases (select field, argument of a function, value of `IF()`) literals like `1.0` and `1e3` cause an import error, because `1.0` and `1` are not always interchangeable. Eg. for a text column in SQLite
+    - Integral decimals outside of the safe integer range, like `1000000000000000100.0`, cause an import error
     - For databases other than PostgreSQL, SQLite and BigQuery, literals like `1.5e3` cause an import error, because comparison with them is approximate, but comparison with `1500` is not
   - Fixed numeric `0` in `listValues` of select and multiselect. Eg. validation and import from SQL crashed with `listValues: [0, 1, 2]`, and `0` could not be selected in autocomplete. Empty values (`""`, `null`) in `listValues` are skipped
   - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
