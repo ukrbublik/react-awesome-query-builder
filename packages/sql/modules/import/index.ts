@@ -10,6 +10,7 @@ import type { DoubleQuotes, Meta, OutSelect, StringDialect } from "./types";
 import { processAst } from "./ast";
 import { buildConv } from "./conv";
 import { convertToTree, findColumn } from "./convert";
+import { findRoundedDecimals, hasSameExponentials } from "./numbers";
 
 const logger = Utils.OtherUtils.logger;
 
@@ -109,6 +110,7 @@ export const loadFromSql = (
     doubleQuotes: getDoubleQuotes(config, options),
     // tip: compiled, if `useConfigCompress` is used
     validationConfig: Utils.ConfigUtils.extendConfig(config, undefined, true),
+    hasSameExponentials: hasSameExponentials(config, options),
     findColumn: (name) => findColumn(name, extendedConfig),
   };
   const conv = buildConv(extendedConfig, meta);
@@ -130,6 +132,7 @@ export const loadFromSql = (
     sqlStr = replaceBigQueryTokens(sqlStr, sqlDialect ?? "BigQuery");
   }
   sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
+  meta.roundedDecimals = findRoundedDecimals(sqlStr);
 
   const sqlParser = new NodeSqlParser();
   try {

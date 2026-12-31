@@ -15,6 +15,7 @@ import {
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
+import { getChangedNumberError } from "./numbers";
 import { ValueExpr } from "node-sql-parser";
 
 
@@ -98,7 +99,7 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
   const widget = caseValueFieldConfig?.mainWidget!;
   const widgetConfig = config.widgets[widget] as BaseWidget;
   const convVal = convertArg(val, conv, config, meta, parentLogic);
-  if (!convVal) {
+  if (!convVal || isChangedNumber(convVal, meta)) {
     return undefined;
   }
   if (convVal.valueSrc === "value") {
@@ -310,6 +311,15 @@ const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string 
   return `${descr} can't be used as a value of CASE`;
 };
 
+// Reports a literal like 1.0 that would be exported as 1
+const isChangedNumber = (val: ValueObj | undefined, meta: Meta): boolean => {
+  const literal = val?._numberLiteral;
+  if (literal) {
+    meta.errors.push(getChangedNumberError(literal, Number(literal)));
+  }
+  return !!literal;
+};
+
 // `5 < num` is same as `num > 5`
 const MIRRORED_OPERATORS: Record<string, string> = {
   "=": "=",
@@ -404,6 +414,11 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   const [left, ...right] = convChildren || [];
   if (left?.valueSrc === "value") {
     meta.errors.push(`Left side of operator ${sqlOperator ?? opKey} should be a field or function, but got ${String(left.value)}`);
+    return undefined;
+  }
+  // tip: For a numeric column `num = 1.0` is same as `num = 1`.
+  // But for a text column in SQLite `str = 1.0` is same as `str = '1.0'`
+  if (left?.valueType !== "number" && right.some(v => isChangedNumber(v as ValueObj, meta))) {
     return undefined;
   }
   const properties: RuleProperties = {
@@ -557,6 +572,7 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       valueType,
       _maybeValueType,
       value,
+      _numberLiteral: logic.numberLiteral,
     };
   } else if (logic?.field) {
     const field = resolveField(logic, config);
@@ -576,6 +592,7 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       valueSrc: "value",
       valueType: "multiselect",
       value: logic.values,
+      _numberLiteral: logic.children.find(ch => ch.numberLiteral)?.numberLiteral,
     };
   } else if (logic?.value) {
     const value = logic.value; // todo: convert ?
@@ -783,6 +800,9 @@ const convertFunc = (
             valueType: argConfig.type,
           };
         }
+      }
+      if (isChangedNumber(argVal, meta)) {
+        return undefined;
       }
       if (argVal)
         funcArgs[argKey] = argVal;
