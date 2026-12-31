@@ -14,22 +14,49 @@ export const hasSameExponentials = (config: Config, options?: SqlParseOption): b
     : DATABASES_WITH_SAME_EXPONENTIALS.includes((options?.database ?? "postgresql").toLowerCase());
 };
 
-// Strings, quoted names, comments, words, decimals
-const TOKENS = /'(?:\\[^]|[^\\'])*'|"(?:\\[^]|[^\\"])*"|`[^`]*`|--[^\n]*|\/\*[^]*?\*\/|[a-z_$][\w$]*|(\d*\.\d+)/gi;
+// Comments that are supported by the parser only for some databases
+const HASH_COMMENT_DATABASES = ["mysql", "mariadb", "sqlite", "bigquery", "hive", "db2", "athena"];
+const SLASH_COMMENT_DATABASES = ["snowflake", "trino"];
 
-// Parser rounds long decimals, eg. 1.50000000000000000001 -> "1.50000000000000000000".
-// Returns decimals that lose precision, by the result of rounding
-export const findRoundedDecimals = (sqlStr: string): Record<string, string> => {
-  const res: Record<string, string> = {};
-  for (const [, decimal] of sqlStr.matchAll(TOKENS)) {
-    const fractionLen = decimal?.split(".")[1].length;
-    // tip: parser can't process decimals with more than 100 digits
-    if (decimal && fractionLen <= 100 && !isSameValue(decimal, Number(decimal))) {
-      res[Number(decimal).toFixed(fractionLen)] = decimal;
-    }
+const getTokensRegex = (database: string): RegExp => new RegExp([
+  /'(?:\\[^]|[^\\'])*'/, // string
+  /(?:"(?:\\[^]|[^\\"])*"|`[^`]*`|[a-z_$][\w$]*)(?:\.[\w$]+)*/, // name (like t.1e3), or string in double quotes
+  /--[^\n]*|\/\*[^]*?\*\//,
+  ...(HASH_COMMENT_DATABASES.includes(database) ? [/#[^\n]*/] : []),
+  ...(SLASH_COMMENT_DATABASES.includes(database) ? [/\/\/[^\n]*/] : []),
+  /(\d+)(e[+-]?\d+)(?![\w$.])/, // 1e3
+  /(\d*\.\d+)(e[+-]?\d+)?/, // 1.5, 1.5e3
+].map(r => r.source).join("|"), "gi");
+
+// Decimals with up to 15 digits and a point are not rounded by parser
+const MAX_EXACT_LENGTH = 16;
+
+// Parser returns the text of a literal only if it has both a fraction and an exponent, like 1.5e3. Otherwise:
+// - long decimals are rounded, eg. 1.50000000000000000001 -> "1.50000000000000000000"
+// - decimals with more than 100 digits cause an error
+// - for MySQL 1e3 is returned as a name
+// So add the missing part to such literals. It's removed in `restoreNumbers`
+export const markNumbers = (sqlStr: string, options?: SqlParseOption): { sqlStr: string, numberMark: string } => {
+  let numberMark = "000000000000";
+  while (sqlStr.includes(numberMark)) {
+    numberMark += "0"; // should be unique
   }
-  return res;
+  const regex = getTokensRegex((options?.database ?? "").toLowerCase());
+  const marked = sqlStr.replace(regex, (found: string, int?: string, intExp?: string, decimal?: string, decimalExp?: string) => {
+    if (int) {
+      return `${int}.${numberMark}${intExp}`;
+    }
+    if (decimal && !decimalExp && decimal.length > MAX_EXACT_LENGTH) {
+      return `${decimal}e+${numberMark}`;
+    }
+    return found;
+  });
+  return { sqlStr: marked, numberMark };
 };
+
+export const restoreNumbers = (str: string, { numberMark }: Meta): string => (
+  numberMark && str.includes(numberMark) ? str.split(`e+${numberMark}`).join("").split(`.${numberMark}`).join("") : str
+);
 
 // "-0150.20e3" -> "-1502e2"
 const normalizeNumber = (literal: string): string => {
@@ -60,18 +87,22 @@ export const getChangedNumberError = (literal: string, num: number | string): st
 
 // tip: Parser returns small integers as numbers, but decimals and big numbers as strings
 export const processNumber = (value: number | string, meta: Meta): OutLogic | undefined => {
-  const num = Number(value) + 0; // -0 -> 0
-  let literal = String(value);
+  let literal = restoreNumbers(String(value), meta);
+  const num = Number(literal) + 0; // -0 -> 0
   if (typeof value === "string" && isInteger(literal) && Math.abs(num) < Number.MAX_SAFE_INTEGER) {
     literal += "."; // tip: Parser returns "5" for `5.`
   }
-  literal = literal.replace(/[\d.]+/, found => meta.roundedDecimals?.[found] ?? found);
-  if (!isSameValue(literal, num)) {
+  // tip: If a long decimal was not found by `markNumbers`, it could be rounded by parser
+  const isRounded = literal === value && !isExponential(literal) && literal.includes(".") && literal.replace(/^[+-]/, "").length > MAX_EXACT_LENGTH;
+  if (isRounded || !isSameValue(literal, num)) {
     meta.errors.push(`Number ${literal} can't be imported without losing precision`);
     return undefined;
   }
   const res = String(num);
-  if (!meta.hasSameExponentials && isExponential(literal) !== isExponential(res)) {
+  const isTypeChanged = isInteger(literal) !== isInteger(res);
+  // tip: Comparison with a big decimal can be approximate, even if it's integral.
+  // Eg. in SQLite 1000000000000000100.0 is equal to integer 1000000000000000128
+  if (!meta.hasSameExponentials && isExponential(literal) !== isExponential(res) || isTypeChanged && !Number.isSafeInteger(num)) {
     meta.errors.push(getChangedNumberError(literal, res));
     return undefined;
   }
@@ -79,6 +110,6 @@ export const processNumber = (value: number | string, meta: Meta): OutLogic | un
     valueType: "number",
     value: num,
     // tip: 1.0 and 1 are equal, but not always interchangeable. It should be checked where the number is used
-    ...(isInteger(literal) !== isInteger(res) ? { numberLiteral: literal } : {}),
+    ...(isTypeChanged ? { numberLiteral: literal } : {}),
   };
 };

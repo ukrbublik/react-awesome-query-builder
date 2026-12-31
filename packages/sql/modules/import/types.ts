@@ -74,7 +74,7 @@ export interface Meta {
   findColumn?: (name: string) => string | undefined; // returns path to the field in config
   validationConfig?: Config;
   hasSameExponentials?: boolean; // true if 1.5e3 and 1500 are interchangeable
-  roundedDecimals?: Record<string, string>; // see `findRoundedDecimals`
+  numberMark?: string; // see `markNumbers`
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;

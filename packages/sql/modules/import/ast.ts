@@ -3,7 +3,7 @@
 import { SqlDialect, Utils } from "@react-awesome-query-builder/core";
 import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
-import { processNumber } from "./numbers";
+import { processNumber, restoreNumbers } from "./numbers";
 import {
   // ext
   ConjExpr, BinaryExpr, UnaryExpr, AnyExpr, Logic, BaseExpr, ColumnRefExt, NameExpr,
@@ -282,7 +282,7 @@ const getExprValue = (expr: ValueExpr, meta: Meta, not = false): string | number
     value = !value;
   }
   if (typeof value === "string") {
-    value = unescapeString(value, expr.type, meta);
+    value = unescapeString(restoreNumbers(value, meta), expr.type, meta);
   }
   // todo: date literals?
   return value;
@@ -350,9 +350,10 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
 };
 
 // Names of columns, tables and functions. Unlike in string literals, \ is a regular char there, except for BigQuery
-const getIdentifier = (expr: string | { value: unknown }, { sqlDialect }: Meta): string => {
+const getIdentifier = (expr: string | { value: unknown }, meta: Meta): string => {
+  const { sqlDialect } = meta;
   // see `hideEscapeSequences`
-  const name = String(typeof expr === "string" ? expr : expr.value).replace(/\\\\/g, "\\");
+  const name = restoreNumbers(String(typeof expr === "string" ? expr : expr.value), meta).replace(/\\\\/g, "\\");
   // https://cloud.google.com/bigquery/docs/reference/standard-sql/lexical#quoted_identifiers
   return sqlDialect === "BigQuery" ? Utils.ExportUtils.SqlString.unescapeStr(name, sqlDialect) : name;
 };
@@ -387,9 +388,6 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
       valueType: "single_quote_string",
       value: "",
     };
-  } else if (fieldParts.length === 1 && /^\d+e\d+$/i.test(field) && !meta.findColumn?.(field)) {
-    // tip: for MySQL parser treats 1e3 as a name
-    return processNumber(field, meta);
   } else {
     return {
       parentheses,

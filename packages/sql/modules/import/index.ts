@@ -10,7 +10,7 @@ import type { DoubleQuotes, Meta, OutSelect, StringDialect } from "./types";
 import { processAst } from "./ast";
 import { buildConv } from "./conv";
 import { convertToTree, findColumn } from "./convert";
-import { findRoundedDecimals, hasSameExponentials } from "./numbers";
+import { hasSameExponentials, markNumbers } from "./numbers";
 
 const logger = Utils.OtherUtils.logger;
 
@@ -132,7 +132,9 @@ export const loadFromSql = (
     sqlStr = replaceBigQueryTokens(sqlStr, sqlDialect ?? "BigQuery");
   }
   sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
-  meta.roundedDecimals = findRoundedDecimals(sqlStr);
+  const marked = markNumbers(sqlStr, options);
+  sqlStr = marked.sqlStr;
+  meta.numberMark = marked.numberMark;
 
   const sqlParser = new NodeSqlParser();
   try {
