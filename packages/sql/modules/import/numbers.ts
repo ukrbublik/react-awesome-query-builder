@@ -17,6 +17,8 @@ export const hasSameExponentials = (config: Config, options?: SqlParseOption): b
 // Comments that are supported by the parser only for some databases
 const HASH_COMMENT_DATABASES = ["mysql", "mariadb", "sqlite", "bigquery", "hive", "db2", "athena"];
 const SLASH_COMMENT_DATABASES = ["snowflake", "trino"];
+// Parser supports literals like `5.` only for these databases
+const TRAILING_POINT_DATABASES = ["mysql", "mariadb", "sqlite"];
 
 const getTokensRegex = (database: string): RegExp => new RegExp([
   /'(?:\\[^]|[^\\'])*'/, // string
@@ -26,6 +28,8 @@ const getTokensRegex = (database: string): RegExp => new RegExp([
   ...(SLASH_COMMENT_DATABASES.includes(database) ? [/\/\/[^\n]*/] : []),
   /(\d+)(e[+-]?\d+)(?![\w$.])/, // 1e3
   /(\d*\.\d+)(e[+-]?\d+)?/, // 1.5, 1.5e3
+  /(-\d{16,})(?![\w$.])/, // -9007199254740993
+  ...(TRAILING_POINT_DATABASES.includes(database) ? [/(\d+\.)(?![\w$.])/] : []), // 5.
 ].map(r => r.source).join("|"), "gi");
 
 // Decimals with up to 15 digits and a point are not rounded by parser
@@ -35,6 +39,8 @@ const MAX_EXACT_LENGTH = 16;
 // - long decimals are rounded, eg. 1.50000000000000000001 -> "1.50000000000000000000"
 // - decimals with more than 100 digits cause an error
 // - for MySQL 1e3 is returned as a name
+// - the point is lost in literals like `5.`
+// - big negative integers are rounded, eg. -9007199254740993 -> -9007199254740992
 // So add the missing part to such literals. It's removed in `restoreNumbers`
 export const markNumbers = (sqlStr: string, options?: SqlParseOption): { sqlStr: string, numberMark: string } => {
   let numberMark = "000000000000";
@@ -42,20 +48,29 @@ export const markNumbers = (sqlStr: string, options?: SqlParseOption): { sqlStr:
     numberMark += "0"; // should be unique
   }
   const regex = getTokensRegex((options?.database ?? "").toLowerCase());
-  const marked = sqlStr.replace(regex, (found: string, int?: string, intExp?: string, decimal?: string, decimalExp?: string) => {
+  const marked = sqlStr.replace(regex, (found: string, int?: string, intExp?: string, decimal?: string, decimalExp?: string, negativeInt?: string, intWithPoint?: string | number) => {
     if (int) {
       return `${int}.${numberMark}${intExp}`;
     }
     if (decimal && !decimalExp && decimal.length > MAX_EXACT_LENGTH) {
       return `${decimal}e+${numberMark}`;
     }
+    if (negativeInt) {
+      return `${negativeInt}.${numberMark}e-${numberMark}`;
+    }
+    if (typeof intWithPoint === "string") { // tip: it's an offset if there is no such group in regex
+      return `${intWithPoint}${numberMark}e+${numberMark}`;
+    }
     return found;
   });
   return { sqlStr: marked, numberMark };
 };
 
-export const restoreNumbers = (str: string, { numberMark }: Meta): string => (
-  numberMark && str.includes(numberMark) ? str.split(`e+${numberMark}`).join("").split(`.${numberMark}`).join("") : str
+// tip: Decimal rounded by parser can contain same digits as `numberMark`, but it doesn't have an exponent, unlike the marked one
+export const restoreNumbers = (str: string, { numberMark: mark }: Meta): string => (
+  mark && str.includes(mark)
+    ? str.replace(new RegExp(`(\\.)${mark}e\\+${mark}|\\.${mark}e-${mark}|e\\+${mark}|\\.${mark}(?=e[+-]?\\d)`, "gi"), "$1")
+    : str
 );
 
 // "-0150.20e3" -> "-1502e2"
@@ -85,15 +100,24 @@ export const getChangedNumberError = (literal: string, num: number | string): st
   `Number ${literal} can't be imported, because it would be changed to ${num}`
 );
 
-// tip: Parser returns small integers as numbers, but decimals and big numbers as strings
-export const processNumber = (value: number | string, meta: Meta): OutLogic | undefined => {
-  let literal = restoreNumbers(String(value), meta);
+// tip: Parser returns small integers as numbers, but decimals and big numbers as strings.
+// Type is "bigint" if `value` is the text of the literal, otherwise it can be changed by parser
+export const processNumber = (value: number | string, type: string, meta: Meta): OutLogic | undefined => {
+  const parsed = String(value);
+  let literal = restoreNumbers(parsed, meta);
   const num = Number(literal) + 0; // -0 -> 0
-  if (typeof value === "string" && isInteger(literal) && Math.abs(num) < Number.MAX_SAFE_INTEGER) {
-    literal += "."; // tip: Parser returns "5" for `5.`
+  const isMarked = literal !== parsed;
+  // tip: If a long number was not found by `markNumbers`, it could be rounded by parser
+  const isRounded = !isMarked && type === "number" && (
+    typeof value === "number" ? !Number.isSafeInteger(value)
+      : isExponential(parsed) || parsed.replace("-", "").length > MAX_EXACT_LENGTH
+  );
+  if (!isMarked && typeof value === "string" && isInteger(literal)) {
+    // tip: Parser returns "5" for `5.`. For big numbers the only way to know about the lost point is to look at the source
+    if (type === "number" || new RegExp(`${literal.replace(/^[+-]/, "")}\\.(?!\\d)`).test(meta.markedSql ?? "")) {
+      literal += ".";
+    }
   }
-  // tip: If a long decimal was not found by `markNumbers`, it could be rounded by parser
-  const isRounded = literal === value && !isExponential(literal) && literal.includes(".") && literal.replace(/^[+-]/, "").length > MAX_EXACT_LENGTH;
   if (isRounded || !isSameValue(literal, num)) {
     meta.errors.push(`Number ${literal} can't be imported without losing precision`);
     return undefined;
