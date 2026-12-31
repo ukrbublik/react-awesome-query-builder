@@ -73,6 +73,8 @@ export interface Meta {
   doubleQuotes?: DoubleQuotes;
   findColumn?: (name: string) => string | undefined; // returns path to the field in config
   validationConfig?: Config;
+  hasSameExponentials?: boolean; // true if 1.5e3 and 1500 are interchangeable
+  roundedDecimals?: Record<string, string>; // see `findRoundedDecimals`
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;
@@ -91,6 +93,7 @@ export interface OutLogic  {
   value?: any;
   values?: any[]; // for expr_list
   valueType?: /* ValueExpr["type"] */ string;
+  numberLiteral?: string; // if value is integer, but literal is not, eg. "1.0", "1e3"
   oneValueType?: string;
   operator?: string;
   func?: string;
@@ -111,7 +114,7 @@ export interface ValueObj {
   valueSrc: ValueSource;
   valueError?: string;
   _maybeValueType?: string;
-  _isNumber?: boolean;
+  _numberLiteral?: string; // see `OutLogic.numberLiteral`
 }
 
 export type FuncArgsObj = Record<string, ValueObj>;

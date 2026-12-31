@@ -3,6 +3,7 @@
 import { SqlDialect, Utils } from "@react-awesome-query-builder/core";
 import type { Meta, OutLogic, OutSelect, StringDialect } from "./types";
 import { SqlPrimitiveTypes } from "./conv";
+import { processNumber } from "./numbers";
 import {
   // ext
   ConjExpr, BinaryExpr, UnaryExpr, AnyExpr, Logic, BaseExpr, ColumnRefExt, NameExpr,
@@ -332,6 +333,9 @@ const processValue = (expr: Value, meta: Meta, not = false): OutLogic | undefine
       value: name,
     };
   }
+  if (["number", "bigint"].includes(type)) {
+    return processNumber(expr.value as number | string, meta);
+  }
   const value = getExprValue(expr as ValueExpr, meta, not);
   if (type as string === "default") {
     // eg. E'abc' in PostgreSQL
@@ -383,6 +387,9 @@ const processField = (expr: ColumnRef, meta: Meta, not = false): OutLogic | unde
       valueType: "single_quote_string",
       value: "",
     };
+  } else if (fieldParts.length === 1 && /^\d+e\d+$/i.test(field) && !meta.findColumn?.(field)) {
+    // tip: for MySQL parser treats 1e3 as a name
+    return processNumber(field, meta);
   } else {
     return {
       parentheses,

@@ -16,6 +16,7 @@ import {
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
+import { getChangedNumberError } from "./numbers";
 import { ValueExpr } from "node-sql-parser";
 
 
@@ -99,7 +100,7 @@ const buildCaseValProperties = (config: Config, meta: Meta, conv: Conv, val: Out
   const widget = caseValueFieldConfig?.mainWidget!;
   const widgetConfig = config.widgets[widget] as BaseWidget;
   const convVal = convertArg(val, conv, config, meta, parentLogic);
-  if (!convVal) {
+  if (!convVal || isChangedNumber(convVal, meta)) {
     return undefined;
   }
   if (convVal.valueSrc === "value") {
@@ -294,23 +295,15 @@ const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
   return `Operator "${operator}" doesn't support ${descr}`;
 };
 
-// tip: Parser returns decimals and big numbers as strings.
-// A number that can't be represented in JS without losing precision is left as a string
-const parseNumber = (value: number | string): number | string => {
-  const num = Number(value);
-  return Number.isInteger(num) && !Number.isSafeInteger(num) ? value : num;
-};
-
 // If the list of allowed values has "1", validation would silently convert 1 to "1".
 // It can change the result: for a column without a type in SQLite `status = 1` and `status = '1'` match different rows
-const validateNumberForSelect = (value: number | string, field: RuleProperties["field"], meta: Meta): string | undefined => {
+const validateNumberForSelect = (num: number, field: RuleProperties["field"], meta: Meta): string | undefined => {
   const fieldConfig = Utils.ConfigUtils.getFieldConfig(meta.validationConfig!, field!) as { fieldSettings?: { listValues?: ListValues } } | null;
   const listValues = fieldConfig?.fieldSettings?.listValues;
-  const num = parseNumber(value);
   if (listValues && typeof Utils.ListUtils.getItemInListValues(listValues, num)?.value === "string") {
-    return `Value ${value} is a number, but in the list of allowed values it's a string`;
+    return `Value ${num} is a number, but in the list of allowed values it's a string`;
   }
-  return typeof num === "string" ? `Number ${value} is too big` : undefined;
+  return undefined;
 };
 
 // Same as `validateRule()`, but for a value of a case
@@ -328,6 +321,15 @@ const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string 
   }
   const descr = valueSrc === "field" ? `Field ${value}` : valueSrc === "func" ? "Function" : `Constant ${JSON.stringify(value)}`;
   return `${descr} can't be used as a value of CASE`;
+};
+
+// Reports a literal like 1.0 that would be exported as 1
+const isChangedNumber = (val: ValueObj | undefined, meta: Meta): boolean => {
+  const literal = val?._numberLiteral;
+  if (literal) {
+    meta.errors.push(getChangedNumberError(literal, Number(literal)));
+  }
+  return !!literal;
 };
 
 // `5 < num` is same as `num > 5`
@@ -426,6 +428,11 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     meta.errors.push(`Left side of operator ${sqlOperator ?? opKey} should be a field or function, but got ${String(left.value)}`);
     return undefined;
   }
+  // tip: For a numeric column `num = 1.0` is same as `num = 1`.
+  // But for a text column in SQLite `str = 1.0` is same as `str = '1.0'`
+  if (left?.valueType !== "number" && right.some(v => isChangedNumber(v as ValueObj, meta))) {
+    return undefined;
+  }
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -476,12 +483,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (valueType && opValueTypes && !opValueTypes.includes(valueType)) {
         meta.warnings.push(`Operator "${opKey}" supports value types [${opValueTypes.join(", ")}] but got ${valueType}`);
       }
-      if (left?.valueType === "select" && v?._isNumber) {
+      if (left?.valueType === "select" && v?.valueSrc === "value" && valueType === "number") {
         // tip: Values in the list can be numeric. If the value is not in the list, validation will report it
         valueType = "select";
-        const numberValue = v.value as number | string;
-        numberError ??= validateNumberForSelect(numberValue, properties.field, meta);
-        finalVal = parseNumber(numberValue);
+        numberError ??= validateNumberForSelect(v.value as number, properties.field, meta);
       }
       if (opValueTypes?.length === 1) {
         valueType = opValueTypes[0];
@@ -584,8 +589,8 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       valueSrc: "value",
       valueType,
       _maybeValueType,
-      _isNumber: ["number", "bigint"].includes(sqlType),
       value,
+      _numberLiteral: logic.numberLiteral,
     };
   } else if (logic?.field) {
     const field = resolveField(logic, config);
@@ -605,6 +610,7 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       valueSrc: "value",
       valueType: "multiselect",
       value: logic.values,
+      _numberLiteral: logic.children.find(ch => ch.numberLiteral)?.numberLiteral,
     };
   } else if (logic?.value) {
     const value = logic.value; // todo: convert ?
@@ -812,6 +818,9 @@ const convertFunc = (
             valueType: argConfig.type,
           };
         }
+      }
+      if (isChangedNumber(argVal, meta)) {
+        return undefined;
       }
       if (argVal)
         funcArgs[argKey] = argVal;
