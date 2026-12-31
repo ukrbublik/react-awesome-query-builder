@@ -228,7 +228,7 @@ const getValidationErrorText = ({ key, args }: ValidationError): string => {
 const GENERAL_VALIDATION_ERRORS = ["EMPTY_QUERY", "EMPTY_CASE", "INCOMPLETE_LHS", "INCOMPLETE_RHS", "INVALID_VALUE_SRC"];
 
 // Fields, functions and types that can't be used in the rule.
-// It should be always an import error, even if setting `showErrorMessage` is on
+// If there is a field or function in the rule, it should be always an import error, even if setting `showErrorMessage` is on
 const UNUSABLE_OPERAND_ERRORS = [
   "NO_CONFIG_FOR_FIELD", "NO_CONFIG_FOR_FIELD_VALUE", "NO_CONFIG_FOR_FUNCTION",
   "CANT_COMPARE_FIELD_WITH_ITSELF", "CANT_COMPARE_FIELD_WITH_FIELD",
@@ -243,7 +243,7 @@ const isUnusableOperandError = ({ key, args }: ValidationError): boolean => (
 // Returns undefined if validation keeps the item as is.
 // Otherwise (if the item is removed, or its operand is removed or replaced, eg. with a default value or max allowed value)
 //  returns errors that explain the reason (can be empty)
-const getValidationErrors = (tree: JsonTree, meta: Meta): string[] | undefined => {
+const getValidationErrors = (tree: JsonTree, meta: Meta, hasFieldOrFunc: boolean): string[] | undefined => {
   const origTree = Utils.Import.loadTree(tree);
   // tip: If setting `showErrorMessage` is on, validation doesn't change bad values, user can see errors and fix values
   const { fixedTree, allErrors } = Utils.Validation.sanitizeTree(origTree, meta.validationConfig!, {
@@ -259,7 +259,7 @@ const getValidationErrors = (tree: JsonTree, meta: Meta): string[] | undefined =
   // tip: Without errors value can be only normalized, eg. "1" -> 1 for select field
   const isChanged = origOperands?.length !== fixedOperands?.length
     || !!errors.length && JSON.stringify(origOperands) !== JSON.stringify(fixedOperands);
-  if (!isChanged && !errors.some(isUnusableOperandError)) {
+  if (!isChanged && !(hasFieldOrFunc && errors.some(isUnusableOperandError))) {
     return undefined;
   }
   return errors.filter(({ key }) => !GENERAL_VALIDATION_ERRORS.includes(key)).map(getValidationErrorText);
@@ -267,40 +267,79 @@ const getValidationErrors = (tree: JsonTree, meta: Meta): string[] | undefined =
 
 const isFieldOrFunc = (valueSrc?: ValueSource | null): boolean => valueSrc === "field" || valueSrc === "func";
 
-// Validation would silently remove or change a rule with a field or function that can't be used in it.
+// Validation would silently remove or change a rule with an operator, field, function or constant that can't be used in it.
 // Returns text of an error
-const validateRuleOperands = (rule: JsonRule, meta: Meta): string | undefined => {
+const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
   const config = meta.validationConfig!;
   const { field, fieldSrc, operator, value, valueSrc } = rule.properties as RuleProperties;
   // tip: unknown field at LHS is not checked here
   const hasFieldConfig = !!field && !!Utils.ConfigUtils.getFieldConfig(config, field);
-  if (!hasFieldConfig || fieldSrc !== "func" && !valueSrc?.some(isFieldOrFunc)) {
+  if (!hasFieldConfig) {
     return undefined;
   }
-  const errors = getValidationErrors({ type: "group", children1: [rule] }, meta);
+  // tip: If there are only constants, and setting `showErrorMessage` is on, user will see an error and can fix the value
+  const hasFieldOrFunc = fieldSrc === "func" || !!valueSrc?.some(isFieldOrFunc);
+  const errors = getValidationErrors({ type: "group", children1: [rule] }, meta, hasFieldOrFunc);
   if (!errors || errors.length) {
     return errors?.[0];
   }
   const valueSources = Utils.ConfigUtils.getValueSourcesForFieldOp(config, field, operator!);
   const badInd = valueSrc?.findIndex(src => src && !valueSources.includes(src)) ?? -1;
-  const descr = badInd === -1 ? "these values" : valueSrc![badInd] === "field" ? `field ${value[badInd]} as a value` : "function as a value";
+  const descr = badInd === -1 ? "these values" : ({
+    field: `field ${value[badInd]} as a value`,
+    func: "function as a value",
+    value: `constant ${JSON.stringify(value[badInd])} as a value`,
+  } as Record<string, string>)[valueSrc![badInd]!];
   return `Operator "${operator}" doesn't support ${descr}`;
 };
 
 // Same for a value of a case
 const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
   const [valueSrc] = properties.valueSrc ?? [];
-  if (!isFieldOrFunc(valueSrc)) {
+  const [value] = properties.value ?? [];
+  if ((value ?? null) === null) {
     return undefined;
   }
-  const errors = getValidationErrors({ type: "switch_group", children1: [{ type: "case_group", properties }] }, meta);
+  const errors = getValidationErrors(
+    { type: "switch_group", children1: [{ type: "case_group", properties }] }, meta, isFieldOrFunc(valueSrc)
+  );
   if (!errors || errors.length) {
     return errors?.[0];
   }
-  return `${valueSrc === "field" ? `Field ${properties.value?.[0]}` : "Function"} can't be used as a value of CASE`;
+  const descr = valueSrc === "field" ? `Field ${value}` : valueSrc === "func" ? "Function" : `Constant ${JSON.stringify(value)}`;
+  return `${descr} can't be used as a value of CASE`;
+};
+
+// `5 < num` is same as `num > 5`
+const MIRRORED_OPERATORS: Record<string, string> = {
+  "=": "=",
+  "<>": "<>",
+  "!=": "!=",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+};
+
+const isConstant = (logic: OutLogic | undefined, conv: Conv, config: Config, meta: Meta): boolean => {
+  // tip: function like `TO_DATE('2020-01-01', 'YYYY-MM-DD')` is converted to a value.
+  // Errors will be reported on converting
+  return !!logic?.valueType || !!logic?.func && !!convertValueFunc(logic, conv, config, {...meta, errors: [], warnings: []});
+};
+
+// Rule should have a field or function at LHS
+const moveConstantToRight = (logic: OutLogic, conv: Conv, config: Config, meta: Meta) => {
+  const [left, right, ...rest] = logic.children ?? [];
+  const mirroredOp = MIRRORED_OPERATORS[logic.operator!];
+  if (mirroredOp && !rest.length && isConstant(left, conv, config, meta) && right && !isConstant(right, conv, config, meta)) {
+    logic.operator = mirroredOp;
+    logic.children = [right, left];
+  }
 };
 
 const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, parentLogic?: OutLogic): JsonRule | undefined => {
+  moveConstantToRight(logic, conv, config, meta);
+  const sqlOperator = logic.operator; // tip: can be changed by `sqlImport`
   let opKeys = conv.operators[logic.operator!];
   let opKey = opKeys?.[0];
   let convChildren;
@@ -363,6 +402,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   }
 
   const [left, ...right] = convChildren || [];
+  if (left?.valueSrc === "value") {
+    meta.errors.push(`Left side of operator ${sqlOperator ?? opKey} should be a field or function, but got ${String(left.value)}`);
+    return undefined;
+  }
   const properties: RuleProperties = {
     operator: opKey,
     value: [],
@@ -393,6 +436,10 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
   }
 
   const opDef = Utils.ConfigUtils.getOperatorConfig(config, opKey, properties.field ?? undefined);
+  if ((opDef?.cardinality ?? 1) > 0 && right.some(v => v?.valueSrc === "value" && v.value === null && !v.valueError)) {
+    meta.errors.push("Can't compare with NULL, use IS NULL");
+    return undefined;
+  }
   // const opCardinality = opDef?.cardinality;
   const opValueTypes = opDef?.valueTypes;
   if (logic.not && config.settings.reverseOperatorsForNot && canUseOperator(opDef?.reversedOp, properties.field, config)) {
@@ -425,7 +472,8 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     type: "rule",
     properties,
   };
-  const error = validateRuleOperands(rule, meta);
+  // tip: should be called after reversing the operator
+  const error = validateRule(rule, meta);
   if (error) {
     meta.errors.push(error);
     return undefined;
