@@ -25,6 +25,7 @@
     - A name without a table is imported as a field with exactly this name, if there is one. Before, a nested field with same key could be used instead
   - Fixed import from SQL for names in double quotes with option `database` of `loadFromSql()`: `"TransactSQL"`, `"Snowflake"`, `"DB2"`, `"Athena"`, `"Trino"` and `"Sqlite"`. Eg. `str = "b"` was imported as `str = 'b'`, and `"b" = 'x'` was lost. For `"Sqlite"` it's still a string if there is no such field in config
   - Import from SQL reports an error for a field or function that can't be used as a value, instead of losing the condition on validation. Eg. `str LIKE other`, `str <> str`, `str = unknown`, `str = LOWER(unknown)`, `str LIKE 'abx%' ESCAPE "b"`
+  - Fixed numeric `0` in `listValues` of select and multiselect. Eg. validation and import from SQL crashed with `listValues: [0, 1, 2]`, and `0` could not be selected in autocomplete. Empty values (`""`, `null`) in `listValues` are skipped
   - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`

@@ -1577,6 +1577,41 @@ describe("query with ops", () => {
       }
     });
 
+    it("select with numeric zero in list values", () => {
+      for (const listValues of [
+        [0, 1, 2],
+        ["", 0, 1, 2],
+        { 0: "0", 1: "1", 2: "2" },
+        [{ value: 0, title: "0" }, { value: 1, title: "1" }, { value: 2, title: "2" }],
+      ]) {
+        const status = { type: "select", fieldSettings: { listValues } };
+        const conf = {
+          ...config,
+          fields: { ...config.fields, status, statuses: { type: "multiselect", fieldSettings: { listValues } } },
+          funcs: {
+            ...BasicFuncs,
+            STATUS_NAME: {
+              label: "Status name", sqlFunc: "STATUS_NAME", returnType: "text",
+              args: { status: { ...status, valueSources: ["value"] } },
+            },
+          },
+        };
+        for (const sql of [
+          "str = STATUS_NAME(0)", "str = STATUS_NAME(1)", "STATUS_NAME(0) = str",
+          "status IN (0, 1)", "status IN (1, 2)", "status NOT IN (0)",
+        ]) {
+          const descr = `${sql}, ${JSON.stringify(listValues)}`;
+          const { tree, errors } = SqlUtils.loadFromSql(sql, conf);
+          expect(errors, descr).to.eql([]);
+          const { fixedTree, allErrors } = Utils.sanitizeTree(tree, conf);
+          expect(allErrors, descr).to.eql([]);
+          expect(Utils.sqlFormat(fixedTree, conf), descr).to.equal(sql);
+        }
+        expectError("str = STATUS_NAME(3)",
+          "Invalid value of arg status for func Status name: Value 3 is not in the list of allowed values", "Sqlite", conf);
+      }
+    });
+
     it("operand that validation would replace is reported", () => {
       const withFields = (fields, settings) => ({
         ...config,

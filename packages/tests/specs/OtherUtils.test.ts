@@ -1,4 +1,4 @@
-import { Utils, ListItems } from "@react-awesome-query-builder/ui";
+import { Utils, ListItems, ListValues } from "@react-awesome-query-builder/ui";
 import { expect } from "chai";
 // warning: don't put `export_checks` inside `it`
 import deepEqualInAnyOrder from "deep-equal-in-any-order";
@@ -322,6 +322,45 @@ describe("OtherUtils", () => {
       const listValues = [{ value: "sku", title: 25 }] as unknown as ListItems;
       expect(Utils.ListUtils.searchListValue("2", listValues)).to.eql(listValues[0]);
       expect(Utils.ListUtils.searchListValue("custom", listValues)).to.be.undefined;
+    });
+  });
+
+  describe("list values with zero", () => {
+    const { ListUtils, Autocomplete } = Utils;
+    const zeroAndOne: ListValues = [0, 1];
+    const zero = { value: 0, title: "0" };
+    const one = { value: 1, title: "1" };
+
+    it("0 is not an empty value", () => {
+      expect(ListUtils.toListValue(0)).to.eql(zero);
+      expect(ListUtils.toListValue(0, "Zero")).to.eql({ value: 0, title: "Zero" });
+      expect(ListUtils.makeCustomListValue(0)).to.eql({ ...zero, isCustom: true });
+      expect(ListUtils.listValuesToArray(zeroAndOne)).to.eql([zero, one]);
+      expect(ListUtils.mapListValues(zeroAndOne, lv => lv)).to.eql([zero, one]);
+      for (const listValues of [[0, 1], { 0: "0", 1: "1" }] as unknown as ListValues[]) {
+        expect(ListUtils.getItemInListValues(listValues, 0)).to.eql(zero);
+        expect(ListUtils.getItemInListValues(listValues, 1)).to.eql(one);
+        expect(ListUtils.getItemInListValues(listValues, 2)).to.equal(undefined);
+      }
+    });
+
+    it("0 can be selected in autocomplete", () => {
+      expect(Autocomplete.optionToListValue(0, [zero, one], false)).to.eql([0, [zero]]);
+      expect(Autocomplete.optionsToListValues([0, 1], [zero, one], false)).to.eql([[0, 1], [zero, one]]);
+      expect(Autocomplete.optionToListValue("", [zero, one], false)).to.eql([undefined, undefined]);
+    });
+
+    it("empty values are skipped", () => {
+      for (const listValues of [["", 0, 1], [null, 0, 1], [undefined, 0, 1]] as unknown as ListValues[]) {
+        expect(ListUtils.listValuesToArray(listValues)).to.eql([zero, one]);
+        expect(ListUtils.mapListValues(listValues, lv => lv!.value)).to.eql([0, 1]);
+        expect(ListUtils.getItemInListValues(listValues, 1)).to.eql(one);
+        expect(ListUtils.getItemInListValues(listValues, "")).to.equal(undefined);
+        expect(ListUtils.getListValue(1, listValues)).to.eql(one);
+        expect(ListUtils.searchListValue("1", listValues)).to.eql(one);
+      }
+      expect(ListUtils.listValuesToArray({ "": "None", a: "A" })).to.eql([{ value: "a", title: "A" }]);
+      expect(ListUtils.mapListValues({ "": "None", a: "A" }, lv => lv!.value)).to.eql(["a"]);
     });
   });
 });

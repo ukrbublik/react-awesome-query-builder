@@ -58,7 +58,7 @@ export const mergeListValues = (values, newValues, toStart = false, hideNewValue
 };
 
 export const optionToListValue = (val, listValues, allowCustomValues) => {
-  const v = val == null || val == "" ? undefined : (val?.value ?? val);
+  const v = val == null || val === "" ? undefined : (val?.value ?? val);
   const item = getListValue(v, listValues);
   const customItem = allowCustomValues && !item ? makeCustomListValue(v) : undefined;
   const listValue = item || customItem;
@@ -68,7 +68,7 @@ export const optionToListValue = (val, listValues, allowCustomValues) => {
 
 export const optionsToListValues = (vals, listValues, allowCustomValues) => {
   const newSelectedListValues = vals.map((val, _i) => {
-    const v = val == null || val == "" ? undefined : (val?.value ?? val);
+    const v = val == null || val === "" ? undefined : (val?.value ?? val);
     const item = getListValue(v, listValues);
     const customItem = allowCustomValues && !item ? makeCustomListValue(v) : undefined;
     const listValue = item || customItem;
