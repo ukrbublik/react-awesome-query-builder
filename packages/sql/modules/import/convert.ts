@@ -12,6 +12,7 @@ import {
   ValidationError,
   JsonTree,
   ImmutableTree,
+  ListValues,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -294,7 +295,18 @@ const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
   return `Operator "${operator}" doesn't support ${descr}`;
 };
 
-// Same for a value of a case
+// If the list of allowed values has "1", validation would silently convert 1 to "1".
+// It can change the result: for a column without a type in SQLite `status = 1` and `status = '1'` match different rows
+const validateNumberForSelect = (num: number, field: RuleProperties["field"], meta: Meta): string | undefined => {
+  const fieldConfig = Utils.ConfigUtils.getFieldConfig(meta.validationConfig!, field!) as { fieldSettings?: { listValues?: ListValues } } | null;
+  const listValues = fieldConfig?.fieldSettings?.listValues;
+  if (listValues && typeof Utils.ListUtils.getItemInListValues(listValues, num)?.value === "string") {
+    return `Value ${num} is a number, but in the list of allowed values it's a string`;
+  }
+  return undefined;
+};
+
+// Same as `validateRule()`, but for a value of a case
 const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
   const [valueSrc] = properties.valueSrc ?? [];
   const [value] = properties.value ?? [];
@@ -462,6 +474,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = false;
   }
 
+  let numberError: string | undefined;
   right.forEach((v, i) => {
     if (v) {
       properties.valueSrc![i] = v?.valueSrc as ValueSource;
@@ -469,6 +482,11 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       let finalVal = v?.value;
       if (valueType && opValueTypes && !opValueTypes.includes(valueType)) {
         meta.warnings.push(`Operator "${opKey}" supports value types [${opValueTypes.join(", ")}] but got ${valueType}`);
+      }
+      if (left?.valueType === "select" && v?.valueSrc === "value" && valueType === "number") {
+        // tip: Values in the list can be numeric. If the value is not in the list, validation will report it
+        valueType = "select";
+        numberError ??= validateNumberForSelect(v.value as number, properties.field, meta);
       }
       if (opValueTypes?.length === 1) {
         valueType = opValueTypes[0];
@@ -488,7 +506,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     properties,
   };
   // tip: should be called after reversing the operator
-  const error = validateRule(rule, meta);
+  const error = validateRule(rule, meta) ?? numberError;
   if (error) {
     meta.errors.push(error);
     return undefined;

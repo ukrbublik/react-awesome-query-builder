@@ -33,6 +33,7 @@
     - Integral decimals outside of the safe integer range, like `1000000000000000100.0` and `1000000000000000100.`, cause an import error
     - For databases other than PostgreSQL, SQLite and BigQuery, literals like `1.5e3` cause an import error, because comparison with them is approximate, but comparison with `1500` is not
   - Fixed numeric `0` in `listValues` of select and multiselect. Eg. validation and import from SQL crashed with `listValues: [0, 1, 2]`, and `0` could not be selected in autocomplete. Empty values (`""`, `null`) in `listValues` are skipped
+  - Fixed import from SQL for comparison of a select field with a number, eg. `status = 1` with `listValues: [0, 1, 2]`. Before, it was removed by validation. If the value is not in the list, or the list has the same value as a string (`"1"`), import reports it
   - Fixed import from SQL for conditions on fields of a `!group` with `mode: "struct"`. Eg. `results.a = 1 OR results.b = 1` was then exported to SpEL and JsonLogic as a filter of an array
   - Fixed export of select and multiselect operators with multiple values to ElasticSearch: "Any in", "Not in", "Contains" and "Not contains" now use `terms` query (PR #1305) (issue #681)
   - Fixed lost brackets around nested groups on export to SQL, SpEL and query string. Eg. `NOT ((a OR b) AND (c OR d))` was exported as `NOT (a OR b) AND (c OR d)`
