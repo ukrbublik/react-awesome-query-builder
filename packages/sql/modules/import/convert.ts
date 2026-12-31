@@ -313,7 +313,7 @@ const validateNumberForSelect = (value: number | string, field: RuleProperties["
   return typeof num === "string" ? `Number ${value} is too big` : undefined;
 };
 
-// Same for a value of a case
+// Same as `validateRule()`, but for a value of a case
 const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
   const [valueSrc] = properties.valueSrc ?? [];
   const [value] = properties.value ?? [];
