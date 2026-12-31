@@ -2168,6 +2168,37 @@ describe("query with ops", () => {
       }
     });
 
+    it("same number with a point in other places doesn't matter", () => {
+      const num = "9007199254740992";
+      for (const database of ["Sqlite", "MySQL", "MariaDB"]) {
+        for (const [sql, expected] of [
+          [`num = ${num} /* ID ${num}. */ AND str = 'same'`, `(num = ${num} AND str = 'same')`],
+          [`num = ${num} -- ${num}.\n AND str = 'same'`, `(num = ${num} AND str = 'same')`],
+          [`num = ${num} AND str = 'ID ${num}.'`, `(num = ${num} AND str = 'ID ${num}.')`],
+          [`SELECT ${num}. FROM t WHERE num = ${num}`, `num = ${num}`],
+          [`SELECT ${num}.FROM t WHERE num = -${num} LIMIT ${num}`, `num = -${num}`],
+          [`num BETWEEN 5.AND ${num}`, `num BETWEEN 5 AND ${num}`],
+        ]) {
+          expect(load(sql, { database }), `${database}: ${sql}`).to.eql({ errors: [], sql: expected });
+        }
+        expect(load(`num = ${num} AND num2 = ${num}.AND str = '${num}.'`, { database }), database)
+          .to.eql({ errors: [changed(`${num}.`, num)], sql: `(num = ${num} AND str = '${num}.')` });
+      }
+      // tip: number without a space after it is supported by parser only for SQLite
+      expect(load(`num = ${num}AND str = '${num}.'`, { database: "Sqlite" })).to.eql({ errors: [], sql: `(num = ${num} AND str = '${num}.')` });
+      // names can start with a digit
+      expect(load(`num = ${num}abc AND num2 = ñ5.x`, { database: "MySQL" }).errors).to.eql([`No config for field ${num}abc`, "No config for field ñ5.x"]);
+    });
+
+    it("strings in $$ and names in [] are skipped in the source", () => {
+      for (const [before, database] of [["SELECT [it's] FROM t WHERE", "TransactSQL"], ["SELECT $$it's$$ FROM t WHERE", "Postgresql"], ["SELECT $a$it's$a$ FROM t WHERE", "Postgresql"]]) {
+        expect(load(`${before} num = 0.9999999999999999999 AND str = 'b'`, { database }), before)
+          .to.eql({ errors: [lostPrecision("0.9999999999999999999")], sql: "str = 'b'" });
+        expect(load(`${before} num = 1.50000000000000000000 AND str = 'b'`, { database }), before)
+          .to.eql({ errors: [], sql: "(num = 1.5 AND str = 'b')" });
+      }
+    });
+
     it("big negative numbers", () => {
       // tip: parser changes them to -9007199254740992, -1e+28
       expect(load("num = -9007199254740993").errors).to.eql([lostPrecision("-9007199254740993")]);
@@ -2175,7 +2206,7 @@ describe("query with ops", () => {
       expect(load("num = -9007199254740992 AND num2 = -9007199254740993")).to.eql({ errors: [lostPrecision("-9007199254740993")], sql: "num = -9007199254740992" });
       expect(load("num = -1000000000000000100")).to.eql({ errors: [], sql: "num = -1000000000000000100" });
       // not found in the source
-      const sql = "SELECT $$it's$$ FROM t WHERE str = 'b' AND num =";
+      const sql = "SELECT 1 /* a /* b */ it's */ FROM t WHERE str = 'b' AND num =";
       expect(load(`${sql} -9007199254740993 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-9007199254740992")], sql: "(str = 'b' AND str = 'c')" });
       expect(load(`${sql} -9999999999999999999999999999.5 AND str = 'c'`)).to.eql({ errors: [lostPrecision("-1e+28")], sql: "(str = 'b' AND str = 'c')" });
     });
@@ -2207,13 +2238,13 @@ describe("query with ops", () => {
     });
 
     it("rounded decimal is reported even if it's not found in the source", () => {
-      for (const [before, database] of [["SELECT [it's] FROM t WHERE", "TransactSQL"], ["str = $$it's$$ AND", "Postgresql"], ["num2 = 1 /* a /* b */ it's */ AND", "Postgresql"]]) {
+      for (const [before, database] of [["num2 = 1 /* a /* b */ it's */ AND", "Postgresql"], ["num2 = 1 /* a /* b */ it's */ AND", "TransactSQL"]]) {
         for (const [literal, rounded] of [
           ["1.50000000000000000001", "1.50000000000000000000"], ["0.9999999999999999999", "1.0000000000000000000"], ["-0.99999999999999999999999999999", "-1.00000000000000000000000000000"],
         ]) {
           const { errors, sql } = load(`${before} num = ${literal} AND str = 'b'`, { database });
           expect(errors, `${before} ${literal}`).to.include(lostPrecision(rounded));
-          expect(sql, `${before} ${literal}`).to.be.oneOf(["str = 'b'", "(num2 = 1 AND str = 'b')"]);
+          expect(sql, `${before} ${literal}`).to.equal("(num2 = 1 AND str = 'b')");
         }
       }
       expect(load("num = .12345678901234 AND num2 = 1234567890.12345")).to.eql({ errors: [], sql: "(num = 0.12345678901234 AND num2 = 1234567890.12345)" });
