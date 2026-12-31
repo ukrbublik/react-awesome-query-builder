@@ -111,6 +111,7 @@ export interface ValueObj {
   valueSrc: ValueSource;
   valueError?: string;
   _maybeValueType?: string;
+  _isNumber?: boolean;
 }
 
 export type FuncArgsObj = Record<string, ValueObj>;

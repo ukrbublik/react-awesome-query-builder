@@ -12,6 +12,7 @@ import {
   ValidationError,
   JsonTree,
   ImmutableTree,
+  ListValues,
 } from "@react-awesome-query-builder/core";
 import { getLogicDescr } from "./ast";
 import { SqlPrimitiveTypes } from "./conv";
@@ -293,6 +294,25 @@ const validateRule = (rule: JsonRule, meta: Meta): string | undefined => {
   return `Operator "${operator}" doesn't support ${descr}`;
 };
 
+// tip: Parser returns decimals and big numbers as strings.
+// A number that can't be represented in JS without losing precision is left as a string
+const parseNumber = (value: number | string): number | string => {
+  const num = Number(value);
+  return Number.isInteger(num) && !Number.isSafeInteger(num) ? value : num;
+};
+
+// If the list of allowed values has "1", validation would silently convert 1 to "1".
+// It can change the result: for a column without a type in SQLite `status = 1` and `status = '1'` match different rows
+const validateNumberForSelect = (value: number | string, field: RuleProperties["field"], meta: Meta): string | undefined => {
+  const fieldConfig = Utils.ConfigUtils.getFieldConfig(meta.validationConfig!, field!) as { fieldSettings?: { listValues?: ListValues } } | null;
+  const listValues = fieldConfig?.fieldSettings?.listValues;
+  const num = parseNumber(value);
+  if (listValues && typeof Utils.ListUtils.getItemInListValues(listValues, num)?.value === "string") {
+    return `Value ${value} is a number, but in the list of allowed values it's a string`;
+  }
+  return typeof num === "string" ? `Number ${value} is too big` : undefined;
+};
+
 // Same for a value of a case
 const validateCaseValue = (properties: CaseGroupProperties, meta: Meta): string | undefined => {
   const [valueSrc] = properties.valueSrc ?? [];
@@ -447,6 +467,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     logic.not = false;
   }
 
+  let numberError: string | undefined;
   right.forEach((v, i) => {
     if (v) {
       properties.valueSrc![i] = v?.valueSrc as ValueSource;
@@ -455,9 +476,12 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
       if (valueType && opValueTypes && !opValueTypes.includes(valueType)) {
         meta.warnings.push(`Operator "${opKey}" supports value types [${opValueTypes.join(", ")}] but got ${valueType}`);
       }
-      if (left?.valueType === "select" && valueType === "number" && v?.valueSrc === "value") {
+      if (left?.valueType === "select" && v?._isNumber) {
         // tip: Values in the list can be numeric. If the value is not in the list, validation will report it
         valueType = "select";
+        const numberValue = v.value as number | string;
+        numberError ??= validateNumberForSelect(numberValue, properties.field, meta);
+        finalVal = parseNumber(numberValue);
       }
       if (opValueTypes?.length === 1) {
         valueType = opValueTypes[0];
@@ -477,7 +501,7 @@ const convertOp = (logic: OutLogic, conv: Conv, config: Config, meta: Meta, pare
     properties,
   };
   // tip: should be called after reversing the operator
-  const error = validateRule(rule, meta);
+  const error = validateRule(rule, meta) ?? numberError;
   if (error) {
     meta.errors.push(error);
     return undefined;
@@ -560,6 +584,7 @@ const convertArg = (logic: OutLogic | undefined, conv: Conv, config: Config, met
       valueSrc: "value",
       valueType,
       _maybeValueType,
+      _isNumber: ["number", "bigint"].includes(sqlType),
       value,
     };
   } else if (logic?.field) {

@@ -1983,10 +1983,43 @@ describe("query with ops", () => {
       });
     });
 
-    it("value is converted to a string if the list has strings", () => {
-      const conf = getConfig({ listValues: ["0", "1"] });
-      expect(load("status = 0", conf)).to.eql({ errors: [], allErrors: [], sql: "status = '0'" });
-      expect(load("1 <> status", conf)).to.eql({ errors: [], allErrors: [], sql: "status <> '1'" });
+    it("number is reported if the list has the same value as a string", () => {
+      // tip: validation would convert 1 to "1", but `status = 1` and `status = '1'` can match different rows
+      for (const showErrorMessage of [false, true]) {
+        for (const listValues of [["0", "1"], [{ value: "0", title: "Zero" }, { value: "1", title: "One" }]]) {
+          const conf = getConfig({ listValues }, { showErrorMessage });
+          for (const [cond, value] of [
+            ["status = 1", 1], ["status <> 1", 1], ["1 = status", 1], ["1 <> status", 1], ["status = 0", 0],
+            ["NOT (status = 1)", 1], ["GET_STATUS(num) = 1", 1],
+          ]) {
+            expect(load(`num = 1 AND ${cond}`, conf), cond).to.eql({
+              errors: [`Value ${value} is a number, but in the list of allowed values it's a string`],
+              allErrors: [], sql: "num = 1"
+            });
+          }
+          expect(load("status = '1'", conf)).to.eql({ errors: [], allErrors: [], sql: "status = '1'" });
+          expect(load("GET_STATUS(num) <> '1'", conf)).to.eql({ errors: [], allErrors: [], sql: "GET_STATUS(num) <> '1'" });
+        }
+      }
+      // list with values of different types
+      const conf = getConfig({ listValues: [0, "1"] });
+      expect(load("status = 0", conf)).to.eql({ errors: [], allErrors: [], sql: "status = 0" });
+      expect(load("status = 1", conf).errors.length).to.equal(1);
+    });
+
+    it("decimals and big numbers", () => {
+      const load15 = (sql, listValues, more) => load(sql, getConfig({ listValues, ...more }));
+      const isString = "is a number, but in the list of allowed values it's a string";
+      for (const [sql, expected = sql] of [["status = 1.5"], ["status <> -0.5"], ["1.50 = status", "status = 1.5"], ["status = 1e3", "status = 1000"]]) {
+        expect(load15(sql, [1.5, -0.5, 1000]), sql).to.eql({ errors: [], allErrors: [], sql: expected });
+        expect(load15(sql, [1], { allowCustomValues: true }), sql).to.eql({ errors: [], allErrors: [], sql: expected });
+      }
+      const big = "12345678901234567890";
+      expect(load15("status = 1.5", ["1.5"]).errors).to.eql([`Value 1.5 ${isString}`]);
+      expect(load15(`status = ${big}`, [big]).errors).to.eql([`Value ${big} ${isString}`]);
+      expect(load15(`status = ${big}`, [1]).errors).to.eql([`Value ${big} is not in the list of allowed values`]);
+      expect(load15(`status = ${big}`, [1], { allowCustomValues: true }).errors).to.eql([`Number ${big} is too big`]);
+      expect(load15(`status = '${big}'`, [big])).to.eql({ errors: [], allErrors: [], sql: `status = '${big}'` });
     });
 
     it("value that is not in the list is reported", () => {
