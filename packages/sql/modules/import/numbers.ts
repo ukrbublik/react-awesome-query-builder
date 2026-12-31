@@ -21,15 +21,19 @@ const SLASH_COMMENT_DATABASES = ["snowflake", "trino"];
 const TRAILING_POINT_DATABASES = ["mysql", "mariadb", "sqlite"];
 
 const getTokensRegex = (database: string): RegExp => new RegExp([
+  /(\$\w*\$)[^]*?\1/, // string like $$abc$$, $a$abc$a$
   /'(?:\\[^]|[^\\'])*'/, // string
-  /(?:"(?:\\[^]|[^\\"])*"|`[^`]*`|[a-z_$][\w$]*)(?:\.[\w$]+)*/, // name (like t.1e3), or string in double quotes
+  // name (like t.1e3), or string in double quotes
+  ...(database === "transactsql" ? [/\[[^\]]*\](?:\.[\w$\u0080-\uffff]+)*/] : []),
+  /(?:"(?:\\[^]|[^\\"])*"|`[^`]*`|[a-z_$\u0080-\uffff][\w$\u0080-\uffff]*)(?:\.[\w$\u0080-\uffff]+)*/,
   /--[^\n]*|\/\*[^]*?\*\//,
   ...(HASH_COMMENT_DATABASES.includes(database) ? [/#[^\n]*/] : []),
   ...(SLASH_COMMENT_DATABASES.includes(database) ? [/\/\/[^\n]*/] : []),
-  /(\d+)(e[+-]?\d+)(?![\w$.])/, // 1e3
+  /(\d+)(e[+-]?\d+)(?![\w$.\u0080-\uffff])/, // 1e3
   /(\d*\.\d+)(e[+-]?\d+)?/, // 1.5, 1.5e3
-  /(-\d{16,})(?![\w$.])/, // -9007199254740993
-  ...(TRAILING_POINT_DATABASES.includes(database) ? [/(\d+\.)(?![\w$.])/] : []), // 5.
+  // 9007199254740993, -9007199254740993. For SQLite there can be no space before the next word
+  database === "sqlite" ? /(-?\d{16,})(?![\d.]|e[+-]?\d)/ : /(-?\d{16,})(?![\w$.\u0080-\uffff])/,
+  /(\d+\.)(?![\d.]|e[+-]?\d)/, // 5.
 ].map(r => r.source).join("|"), "gi");
 
 // Decimals with up to 15 digits and a point are not rounded by parser
@@ -42,28 +46,32 @@ const MAX_EXACT_LENGTH = 16;
 // - the point is lost in literals like `5.`
 // - big negative integers are rounded, eg. -9007199254740993 -> -9007199254740992
 // So add the missing part to such literals. It's removed in `restoreNumbers`
-export const markNumbers = (sqlStr: string, options?: SqlParseOption): { sqlStr: string, numberMark: string } => {
+export const markNumbers = (sqlStr: string, options?: SqlParseOption): Required<Pick<Meta, "numberMark" | "hasTrailingPoints">> & { sqlStr: string } => {
   let numberMark = "000000000000";
   while (sqlStr.includes(numberMark)) {
     numberMark += "0"; // should be unique
   }
-  const regex = getTokensRegex((options?.database ?? "").toLowerCase());
-  const marked = sqlStr.replace(regex, (found: string, int?: string, intExp?: string, decimal?: string, decimalExp?: string, negativeInt?: string, intWithPoint?: string | number) => {
+  const database = (options?.database ?? "").toLowerCase();
+  const hasTrailingPoints = TRAILING_POINT_DATABASES.includes(database);
+  const marked = sqlStr.replace(getTokensRegex(database), (
+    found: string, _tag?: string, int?: string, intExp?: string, decimal?: string, decimalExp?: string, bigInt?: string, intWithPoint?: string
+  ) => {
     if (int) {
       return `${int}.${numberMark}${intExp}`;
     }
     if (decimal && !decimalExp && decimal.length > MAX_EXACT_LENGTH) {
       return `${decimal}e+${numberMark}`;
     }
-    if (negativeInt) {
-      return `${negativeInt}.${numberMark}e-${numberMark}`;
+    // tip: Positive integers are marked only to distinguish them from literals like `9007199254740993.`
+    if (bigInt && (hasTrailingPoints || bigInt.startsWith("-"))) {
+      return `${bigInt}.${numberMark}e-${numberMark}`;
     }
-    if (typeof intWithPoint === "string") { // tip: it's an offset if there is no such group in regex
+    if (intWithPoint && hasTrailingPoints) {
       return `${intWithPoint}${numberMark}e+${numberMark}`;
     }
     return found;
   });
-  return { sqlStr: marked, numberMark };
+  return { sqlStr: marked, numberMark, hasTrailingPoints };
 };
 
 // tip: Decimal rounded by parser can contain same digits as `numberMark`, but it doesn't have an exponent, unlike the marked one
@@ -107,16 +115,14 @@ export const processNumber = (value: number | string, type: string, meta: Meta):
   let literal = restoreNumbers(parsed, meta);
   const num = Number(literal) + 0; // -0 -> 0
   const isMarked = literal !== parsed;
-  // tip: If a long number was not found by `markNumbers`, it could be rounded by parser
-  const isRounded = !isMarked && type === "number" && (
+  // tip: If a long number was not found by `markNumbers`, it could be rounded by parser, or the point could be lost
+  const isRounded = !isMarked && (
     typeof value === "number" ? !Number.isSafeInteger(value)
-      : isExponential(parsed) || parsed.replace("-", "").length > MAX_EXACT_LENGTH
+      : type === "number" ? isExponential(parsed) || parsed.replace("-", "").length > MAX_EXACT_LENGTH
+        : isInteger(parsed) && !!meta.hasTrailingPoints
   );
-  if (!isMarked && typeof value === "string" && isInteger(literal)) {
-    // tip: Parser returns "5" for `5.`. For big numbers the only way to know about the lost point is to look at the source
-    if (type === "number" || new RegExp(`${literal.replace(/^[+-]/, "")}\\.(?!\\d)`).test(meta.markedSql ?? "")) {
-      literal += ".";
-    }
+  if (!isMarked && type === "number" && typeof value === "string" && isInteger(literal)) {
+    literal += "."; // tip: Parser returns "5" for `5.`
   }
   if (isRounded || !isSameValue(literal, num)) {
     meta.errors.push(`Number ${literal} can't be imported without losing precision`);

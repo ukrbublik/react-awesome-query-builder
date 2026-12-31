@@ -132,10 +132,9 @@ export const loadFromSql = (
     sqlStr = replaceBigQueryTokens(sqlStr, sqlDialect ?? "BigQuery");
   }
   sqlStr = hideEscapeSequences(sqlStr, meta.sqlDialect);
-  const marked = markNumbers(sqlStr, options);
-  sqlStr = marked.sqlStr;
-  meta.numberMark = marked.numberMark;
-  meta.markedSql = marked.sqlStr;
+  const { sqlStr: markedSql, ...marks } = markNumbers(sqlStr, options);
+  sqlStr = markedSql;
+  Object.assign(meta, marks);
 
   const sqlParser = new NodeSqlParser();
   try {
