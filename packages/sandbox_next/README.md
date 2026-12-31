@@ -60,6 +60,8 @@ Session data contains:
 
 Session data is saved to Redis (for deploying to Vercel with Upstash integration) or tmp json file (for local run), see [lib/withSession.ts](lib/withSession.ts) if you're interested in session implementation.
 
+The session cookie is sealed with `SESSION_PASSWORD`, which must be at least 32 characters. Set it in the environment before deploying; without it the sandbox refuses to start in production. A local run generates a password for that process when the variable is unset.
+
 #### jsonTree
 Initial `jsonTree` (if missing in session data) is loaded from [`data/init_logic`](data/init_logic.js).  
 See [getInitialTree()](pages/api/tree.ts).  
