@@ -75,7 +75,7 @@ export interface Meta {
   validationConfig?: Config;
   hasSameExponentials?: boolean; // true if 1.5e3 and 1500 are interchangeable
   numberMark?: string; // see `markNumbers`
-  markedSql?: string;
+  hasTrailingPoints?: boolean; // true if parser supports literals like `5.`
   opKey?: string;
   funcKey?: string;
   widgetKey?: string;
