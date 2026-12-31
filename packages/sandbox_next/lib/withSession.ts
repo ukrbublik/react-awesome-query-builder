@@ -13,6 +13,7 @@ import { nanoid } from "nanoid";
 import { IncomingMessage } from "http";
 import { Redis } from "@upstash/redis";
 import jsonfile from "jsonfile";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 
 // API to manage session data + wrappers to enable session for routes and SSR
@@ -29,9 +30,31 @@ type SessionRequest = IncomingMessage & { session: Session };
 
 // Wrappers
 
+// iron-session refuses a password shorter than 32 characters.
+const MIN_SESSION_PASSWORD_LENGTH = 32;
+
+// Generated once per process, and only when nothing was configured. A local
+// run then seals cookies with a secret that is not in the source, and a new
+// process gets a new one.
+let devSessionPassword: string | undefined;
+
+function sessionPassword(): string {
+  const configured = process.env.SESSION_PASSWORD;
+  if (configured && configured.length >= MIN_SESSION_PASSWORD_LENGTH) {
+    return configured;
+  }
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "SESSION_PASSWORD must be set to at least 32 characters before the sandbox starts",
+    );
+  }
+  devSessionPassword ??= randomBytes(MIN_SESSION_PASSWORD_LENGTH).toString("hex");
+  return devSessionPassword;
+}
+
 export const sessionOptions: SessionOptions = {
   cookieName: "raqb_sandbox",
-  password: "complex_password_at_least_32_characters_long",
+  password: sessionPassword(),
   // secure: true should be used in production (HTTPS) but can't be used in development (HTTP)
   cookieOptions: {
     secure: process.env.NODE_ENV === "production",
